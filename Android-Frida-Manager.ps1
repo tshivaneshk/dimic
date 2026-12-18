@@ -19,9 +19,9 @@ param(
     [string]$Package,                        # package name (skips the menu)
     [string]$SourceSerial,                   # transfer the package from this device to the target
     [ValidateSet('Menu', 'Attach', 'Spawn', 'ServerOnly')][string]$Mode = 'Menu',
-    [string]$WorkDir = (Join-Path $PSScriptRoot 'frida-manager'),
+    [string]$WorkDir = '',
     [ValidateSet('lightweight', 'standard', 'deep', 'custom')][string]$Profile = 'standard',
-    [string]$OutputDir = (Join-Path $PSScriptRoot 'reports'),
+    [string]$OutputDir = '',
     [string]$AnalyzerPath,                   # optional path to android-dynamic-analyzer.exe
     [switch]$NoTui,                          # disable Ratatui TUI (plain-text logs)
     [switch]$Offline,                        # disable outbound vulnerability intelligence requests
@@ -31,6 +31,8 @@ param(
     [switch]$NonInteractive                  # never prompt; unanswered yes/no questions use their default
 )
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($WorkDir)) { $WorkDir = Join-Path $PSScriptRoot 'frida-manager' }
+if ([string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir = Join-Path $PSScriptRoot 'reports' }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
