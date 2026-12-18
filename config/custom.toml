@@ -1,0 +1,64 @@
+# Custom dynamic analysis configuration template.
+# Copy or edit this file and pass --config config/custom.toml to android-dynamic-analyzer.
+profile_name = "custom"
+
+[session]
+# Bounded channel capacity between ingestion, analysis, and storage workers
+channel_capacity = 4096
+# Number of events grouped per SQLite WAL transaction
+db_batch_size = 128
+# Maximum delay before flushing partial event batches
+db_flush_interval_ms = 250
+# Maximum seconds allowed for session finalization drain
+finalization_timeout_secs = 30
+# Soft RSS memory limit for adaptive sampling/backpressure warnings
+max_memory_mb = 512
+# Maximum distinct keys tracked in bounded LRU deduplicator
+dedup_cache_capacity = 8192
+# Cooldown window (ms) for suppressing repeated identical events
+dedup_cooldown_ms = 4000
+# Fraction of non-critical events sampled (0.01 ..= 1.0)
+sampling_rate = 1.0
+
+[correlation]
+# Sliding correlation window in seconds
+window_secs = 120
+# Maximum concurrent correlation entries held in memory
+max_tracked_entries = 8192
+
+[privacy]
+# NEVER enable on untrusted production builds unless explicitly authorized
+capture_sensitive_data = false
+# Enforce Rust-side regex redaction of credentials/tokens/keys
+redact_in_backend = true
+# "per_session" generates an ephemeral random salt per session
+fingerprint_salt_mode = "per_session"
+
+[instrumentation]
+native_hooks = false
+custom_app_hooks = false
+stack_traces = true
+max_stack_depth = 12
+crypto_hooks = true
+database_hooks = true
+file_hooks = true
+prefs_hooks = true
+datastore_hooks = true
+network_hooks = true
+webview_hooks = true
+auth_hooks = true
+ipc_hooks = true
+privacy_hooks = true
+resilience_hooks = true
+
+[intelligence]
+# Set true to disable all outbound HTTP requests (OSV/NVD/CISA KEV)
+offline = false
+sync_on_start = true
+request_timeout_secs = 10
+max_retries = 3
+cache_ttl_hours = 72
+
+[retention]
+max_persisted_events = 500000
+keep_days = 30

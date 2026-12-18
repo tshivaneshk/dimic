@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tshivaneshk/dimic/schemas/event-v1.schema.json",
+  "title": "AndroidDynamicAnalyzerRuntimeEventV1",
+  "type": "object",
+  "required": ["schema_version", "session_id", "seq", "timestamp", "category", "event"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "event_id": { "type": "string" },
+    "session_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "pid": { "type": ["integer", "null"], "minimum": 0 },
+    "tid": { "type": ["integer", "null"], "minimum": 0 },
+    "process_name": { "type": ["string", "null"] },
+    "category": {
+      "type": "string",
+      "enum": [
+        "SESSION", "HOOK", "FILE", "PREFS", "DATASTORE", "DATABASE",
+        "CRYPTO", "NETWORK", "TLS", "WEBVIEW", "AUTH", "LOCATION",
+        "SENSOR", "CLIPBOARD", "PACKAGE_ENUM", "PERMISSION", "COMPONENT",
+        "IPC", "WORKMANAGER", "PROCESS", "LIBLOAD", "LIFECYCLE",
+        "DISCOVERY", "APP_CLASS", "RESILIENCE", "DEDUP"
+      ]
+    },
+    "event": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "fields": { "type": "object", "additionalProperties": true },
+    "stack": { "type": ["string", "null"] },
+    "operation_id": { "type": ["string", "null"] },
+    "correlation_id": { "type": ["string", "null"] },
+    "synthetic_marker": { "type": ["string", "null"] },
+    "value_fingerprint": { "type": ["string", "null"] },
+    "result": { "type": ["string", "null"] },
+    "important": { "type": "boolean" }
+  }
+}

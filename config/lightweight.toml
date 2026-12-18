@@ -1,0 +1,49 @@
+# Lightweight dynamic analysis profile: minimal runtime overhead, sampling enabled.
+profile_name = "lightweight"
+
+[session]
+channel_capacity = 2048
+db_batch_size = 64
+db_flush_interval_ms = 500
+finalization_timeout_secs = 20
+max_memory_mb = 256
+dedup_cache_capacity = 2048
+dedup_cooldown_ms = 5000
+sampling_rate = 0.25
+
+[correlation]
+window_secs = 30
+max_tracked_entries = 2048
+
+[privacy]
+capture_sensitive_data = false
+redact_in_backend = true
+fingerprint_salt_mode = "per_session"
+
+[instrumentation]
+native_hooks = false
+custom_app_hooks = false
+stack_traces = false
+max_stack_depth = 8
+crypto_hooks = true
+database_hooks = true
+file_hooks = true
+prefs_hooks = true
+datastore_hooks = false
+network_hooks = true
+webview_hooks = true
+auth_hooks = true
+ipc_hooks = true
+privacy_hooks = true
+resilience_hooks = false
+
+[intelligence]
+offline = true
+sync_on_start = false
+request_timeout_secs = 8
+max_retries = 2
+cache_ttl_hours = 168
+
+[retention]
+max_persisted_events = 100000
+keep_days = 14

@@ -1,0 +1,49 @@
+# Standard dynamic analysis profile: balanced coverage, full correlation, online intel.
+profile_name = "standard"
+
+[session]
+channel_capacity = 4096
+db_batch_size = 128
+db_flush_interval_ms = 250
+finalization_timeout_secs = 30
+max_memory_mb = 512
+dedup_cache_capacity = 8192
+dedup_cooldown_ms = 4000
+sampling_rate = 1.0
+
+[correlation]
+window_secs = 120
+max_tracked_entries = 8192
+
+[privacy]
+capture_sensitive_data = false
+redact_in_backend = true
+fingerprint_salt_mode = "per_session"
+
+[instrumentation]
+native_hooks = false
+custom_app_hooks = false
+stack_traces = true
+max_stack_depth = 12
+crypto_hooks = true
+database_hooks = true
+file_hooks = true
+prefs_hooks = true
+datastore_hooks = true
+network_hooks = true
+webview_hooks = true
+auth_hooks = true
+ipc_hooks = true
+privacy_hooks = true
+resilience_hooks = true
+
+[intelligence]
+offline = false
+sync_on_start = true
+request_timeout_secs = 10
+max_retries = 3
+cache_ttl_hours = 72
+
+[retention]
+max_persisted_events = 500000
+keep_days = 30

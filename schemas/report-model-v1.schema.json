@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tshivaneshk/dimic/schemas/report-model-v1.schema.json",
+  "title": "ReportModelV2",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "session_id",
+    "package_name",
+    "overall_verdict",
+    "unknown_origin_count",
+    "unknown_origin_pct",
+    "hook_breakdown",
+    "completeness",
+    "manifest_verification",
+    "findings",
+    "masvs_matrix"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tshivaneshk/dimic/schemas/manifest-v1.schema.json",
+  "title": "AndroidDynamicAnalyzerManifestV1",
+  "type": "object",
+  "required": ["schema_version", "session_id", "generated_at", "files"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "session_id": { "type": "string" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "algorithm": { "type": "string", "const": "SHA-256" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["relative_path", "sha256", "size_bytes"],
+        "properties": {
+          "relative_path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "size_bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

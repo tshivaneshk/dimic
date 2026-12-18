@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tshivaneshk/dimic/schemas/findings-v1.schema.json",
+  "title": "AndroidDynamicAnalyzerFindingsV1",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "finding_id", "rule_id", "title", "category", "severity",
+      "confidence", "description", "remediation", "occurrence_count",
+      "first_seen", "last_seen"
+    ],
+    "properties": {
+      "finding_id": { "type": "string" },
+      "rule_id": { "type": "string" },
+      "title": { "type": "string" },
+      "category": { "type": "string" },
+      "severity": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"] },
+      "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+      "description": { "type": "string" },
+      "remediation": { "type": "string" },
+      "cwe_ids": { "type": "array", "items": { "type": "string" } },
+      "masvs_ids": { "type": "array", "items": { "type": "string" } },
+      "mastg_ids": { "type": "array", "items": { "type": "string" } },
+      "maswe_ids": { "type": "array", "items": { "type": "string" } },
+      "cvss_vector": { "type": ["string", "null"] },
+      "cvss_score": { "type": ["number", "null"], "minimum": 0.0, "maximum": 10.0 },
+      "evidence_event_ids": { "type": "array", "items": { "type": "string" } },
+      "evidence_summary": { "type": "string" },
+      "dedupe_key": { "type": "string" },
+      "occurrence_count": { "type": "integer", "minimum": 1 },
+      "first_seen": { "type": "string", "format": "date-time" },
+      "last_seen": { "type": "string", "format": "date-time" }
+    }
+  }
+}

@@ -1,0 +1,269 @@
+use crate::types::{AnalyzerError, DeviceInfo, Result};
+use std::process::{Child, Command, Stdio};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootMode {
+    DirectRoot,
+    SuZero,
+    SuDashC,
+}
+
+impl RootMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::DirectRoot => "uid=0(shell)",
+            Self::SuZero => "su-0",
+            Self::SuDashC => "su-c",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AdbClient {
+    bin: String,
+}
+
+impl Default for AdbClient {
+    fn default() -> Self {
+        Self {
+            bin: "adb".to_string(),
+        }
+    }
+}
+
+impl AdbClient {
+    pub fn run(&self, serial: Option<&str>, args: &[&str]) -> Result<String> {
+        let out = self.run_bytes(serial, args)?;
+        Ok(String::from_utf8_lossy(&out).to_string())
+    }
+
+    pub fn run_bytes(&self, serial: Option<&str>, args: &[&str]) -> Result<Vec<u8>> {
+        let mut cmd = Command::new(&self.bin);
+        cmd.stdin(Stdio::null());
+        if let Some(s) = serial {
+            validate_serial(s)?;
+            cmd.arg("-s").arg(s);
+        }
+        cmd.args(args);
+        let output = cmd
+            .output()
+            .map_err(|e| AnalyzerError::Adb(format!("failed to execute {}: {e}", self.bin)))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(AnalyzerError::Adb(format!(
+                "adb {:?} exited {}: {}",
+                args,
+                output.status,
+                stderr.trim()
+            )));
+        }
+        Ok(output.stdout)
+    }
+
+    pub fn spawn_shell(&self, serial: &str, shell_cmd: &str) -> Result<Child> {
+        validate_serial(serial)?;
+        Command::new(&self.bin)
+            .args(["-s", serial, "shell", "-T", shell_cmd])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| AnalyzerError::Adb(format!("failed spawning adb shell: {e}")))
+    }
+
+    pub fn list_devices(&self) -> Result<Vec<(String, String)>> {
+        let raw = self.run(None, &["devices"])?;
+        let mut out = Vec::new();
+        for line in raw.lines().skip(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 2 && parts[1] == "device" {
+                let model = self
+                    .run(Some(parts[0]), &["shell", "getprop", "ro.product.model"])
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                out.push((parts[0].to_string(), model));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn is_online(&self, serial: &str) -> bool {
+        self.run(Some(serial), &["get-state"])
+            .map(|s| s.trim() == "device")
+            .unwrap_or(false)
+    }
+
+    pub fn negotiate_root(&self, serial: &str) -> Result<RootMode> {
+        if let Ok(id_out) = self.run(Some(serial), &["shell", "id"]) {
+            if id_out.contains("uid=0") {
+                return Ok(RootMode::DirectRoot);
+            }
+        }
+        if let Ok(su0) = self.run(Some(serial), &["shell", "su", "0", "id"]) {
+            if su0.contains("uid=0") {
+                return Ok(RootMode::SuZero);
+            }
+        }
+        if let Ok(suc) = self.run(Some(serial), &["shell", "su", "-c", "id"]) {
+            if suc.contains("uid=0") {
+                return Ok(RootMode::SuDashC);
+            }
+        }
+        let _ = self.run(Some(serial), &["root"]);
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        if let Ok(id_out) = self.run(Some(serial), &["shell", "id"]) {
+            if id_out.contains("uid=0") {
+                return Ok(RootMode::DirectRoot);
+            }
+        }
+        Err(AnalyzerError::Adb(format!(
+            "Device '{serial}' is unrooted (neither uid=0 nor su available). Use a rooted device (Magisk/KernelSU/APatch) or an Android emulator AVD."
+        )))
+    }
+
+    pub fn run_root(&self, serial: &str, mode: RootMode, shell_cmd: &str) -> Result<String> {
+        let escaped = shell_cmd.replace('\'', "'\\''");
+        let wrapped = match mode {
+            RootMode::DirectRoot => shell_cmd.to_string(),
+            RootMode::SuZero => format!("su 0 sh -c '{escaped}'"),
+            RootMode::SuDashC => format!("su -c '{escaped}'"),
+        };
+        self.run(Some(serial), &["shell", &wrapped])
+    }
+
+    pub fn run_root_bytes(&self, serial: &str, mode: RootMode, shell_cmd: &str) -> Result<Vec<u8>> {
+        let escaped = shell_cmd.replace('\'', "'\\''");
+        let wrapped = match mode {
+            RootMode::DirectRoot => shell_cmd.to_string(),
+            RootMode::SuZero => format!("su 0 sh -c '{escaped}'"),
+            RootMode::SuDashC => format!("su -c '{escaped}'"),
+        };
+        self.run_bytes(Some(serial), &["shell", &wrapped])
+    }
+
+    pub fn pidof(&self, serial: &str, package: &str) -> Result<Option<u32>> {
+        validate_package(package)?;
+        let out = self
+            .run(Some(serial), &["shell", "pidof", package])
+            .unwrap_or_default();
+        Ok(out
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<u32>().ok()))
+    }
+
+    pub fn detect_process_frida_arch(
+        &self,
+        serial: &str,
+        mode: RootMode,
+        pid: u32,
+        device_abi: &str,
+    ) -> &'static str {
+        let cmd = format!("readlink /proc/{pid}/exe");
+        let exe = self.run_root(serial, mode, &cmd).unwrap_or_default();
+        let is_64 = exe.trim().ends_with("64");
+        let is_32 = exe.trim().contains("app_process32");
+        if device_abi.starts_with("x86") {
+            if is_32 || (!is_64 && device_abi == "x86") {
+                "x86"
+            } else {
+                "x86_64"
+            }
+        } else if is_32 || (!is_64 && !device_abi.starts_with("arm64")) {
+            "arm"
+        } else {
+            "arm64"
+        }
+    }
+
+    pub fn device_info(&self, serial: &str, root: RootMode, proc_arch: &str) -> DeviceInfo {
+        let prop = |name: &str| -> String {
+            self.run(Some(serial), &["shell", "getprop", name])
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let model = prop("ro.product.model");
+        let abi = prop("ro.product.cpu.abi");
+        let rel = prop("ro.build.version.release");
+        let sdk = prop("ro.build.version.sdk").parse::<u32>().unwrap_or(0);
+        let qemu = prop("ro.kernel.qemu") == "1";
+        DeviceInfo {
+            serial: serial.to_string(),
+            model: if model.is_empty() {
+                serial.to_string()
+            } else {
+                model
+            },
+            abi,
+            process_arch: proc_arch.to_string(),
+            android_release: rel,
+            sdk_int: sdk,
+            is_emulator: serial.starts_with("emulator-") || qemu,
+            root_mode: root.as_str().to_string(),
+        }
+    }
+
+    pub fn list_third_party_packages(&self, serial: &str) -> Result<Vec<String>> {
+        let raw = self.run(Some(serial), &["shell", "pm", "list", "packages", "-3"])?;
+        let mut pkgs: Vec<String> = raw
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("package:"))
+            .map(str::to_string)
+            .collect();
+        pkgs.sort();
+        Ok(pkgs)
+    }
+
+    pub fn launch_app(&self, serial: &str, package: &str) -> Result<u32> {
+        validate_package(package)?;
+        let _ = self.run(
+            Some(serial),
+            &[
+                "shell",
+                "monkey",
+                "-p",
+                package,
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "1",
+            ],
+        );
+        for _ in 0..30 {
+            if let Some(pid) = self.pidof(serial, package)? {
+                return Ok(pid);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        Err(AnalyzerError::Adb(format!(
+            "timed out waiting for '{package}' to launch"
+        )))
+    }
+}
+
+pub fn validate_serial(serial: &str) -> Result<()> {
+    if serial.is_empty()
+        || !serial
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    {
+        return Err(AnalyzerError::Validation(format!(
+            "invalid device serial '{serial}'"
+        )));
+    }
+    Ok(())
+}
+
+pub fn validate_package(pkg: &str) -> Result<()> {
+    if pkg.is_empty()
+        || !pkg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(AnalyzerError::Validation(format!(
+            "invalid package identifier '{pkg}'"
+        )));
+    }
+    Ok(())
+}

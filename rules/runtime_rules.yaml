@@ -1,0 +1,684 @@
+schema_version: "1.0"
+
+catalogue:
+  - id: ADA-TLS-001
+    title: Permissive Custom X509TrustManager Accepts Untrusted Certificates
+    category: TLS
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0216
+    cwe: CWE-295
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0216/
+    description: Active probe proved custom X509TrustManager does not reject an untrusted self-signed certificate.
+    remediation: Validate certificate chains via system TrustManager and remove permissive overrides.
+    security_severity: "8.5"
+  - id: ADA-TLS-002
+    title: Permissive HostnameVerifier Accepts Mismatched Hostnames
+    category: TLS
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0217
+    cwe: CWE-297
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0217/
+    description: Active probe proved custom HostnameVerifier returns true on a mismatched hostname.
+    remediation: Use the platform default HttpsURLConnection HostnameVerifier.
+    security_severity: "8.5"
+  - id: ADA-TLS-003
+    title: Custom TrustManager Registered With Unverified Validation Behavior
+    category: TLS
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0216
+    cwe: CWE-295
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0216/
+    description: SSLContext.init was invoked with custom TrustManagers whose validation behavior could not be proven safe dynamically.
+    remediation: Inspect the custom TrustManager implementation or test with a proxy self-signed MITM cert.
+    security_severity: "5.3"
+  - id: ADA-NET-001
+    title: Cleartext HTTP Traffic Observed
+    category: NETWORK
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0214
+    cwe: CWE-319
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0214/
+    description: Application transmitted data over unencrypted HTTP to a non-loopback destination.
+    remediation: Migrate endpoints to HTTPS and disable cleartext traffic in Network Security Config.
+    security_severity: "5.3"
+  - id: ADA-NET-002
+    title: Custom X509TrustManager or Sensitive Cleartext Header
+    category: NETWORK
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0216
+    cwe: CWE-295
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0216/
+    description: TrustManager bypass or sensitive credential transmission observed on network path.
+    remediation: Enforce strict TLS certificate validation and HTTPS across all authenticated endpoints.
+    security_severity: "8.5"
+  - id: ADA-NET-003
+    title: Unencrypted Session or HostnameVerifier Permissive Check
+    category: STORAGE
+    masvs_id: MASVS-STORAGE-1
+    mastg_id: MASTG-TEST-0200
+    cwe: CWE-312
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0200/
+    description: Cookie persistence store holds plaintext cookie records or permissive HostnameVerifier was active.
+    remediation: Encrypt cookie jars using EncryptedSharedPreferences and enforce strict hostname verification.
+    security_severity: "5.3"
+  - id: ADA-NET-004
+    title: Credentials/Tokens Transmitted Over Cleartext HTTP
+    category: NETWORK
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0214
+    cwe: CWE-319
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0214/
+    description: Outbound http:// request carried Authorization, Cookie, or API key credentials in plaintext.
+    remediation: Migrate endpoint to HTTPS with TLS 1.2+ and enforce usesCleartextTraffic="false".
+    security_severity: "8.5"
+  - id: ADA-CRYPTO-001
+    title: Weak Cipher Mode or Legacy Algorithm Used for Encryption
+    category: CRYPTO
+    masvs_id: MASVS-CRYPTO-1
+    mastg_id: MASTG-TEST-0208
+    cwe: CWE-327
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0208/
+    description: Cipher.init(ENCRYPT_MODE) invoked with ECB, DES, 3DES, RC4, or Blowfish.
+    remediation: Use AES/GCM/NoPadding with random 96-bit IVs.
+    security_severity: "5.3"
+  - id: ADA-CRYPTO-002
+    title: Static, Zero, or Reused IV in ENCRYPT_MODE
+    category: CRYPTO
+    masvs_id: MASVS-CRYPTO-1
+    mastg_id: MASTG-TEST-0208
+    cwe: CWE-329
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0208/
+    description: Cipher.init(ENCRYPT_MODE) reused an identical IV+key pair or passed an all-zero IV.
+    remediation: Generate a fresh random IV via SecureRandom for every encryption call.
+    security_severity: "5.3"
+  - id: ADA-CRYPTO-003
+    title: Hardcoded Cryptographic Key Material Passed to SecretKeySpec
+    category: CRYPTO
+    masvs_id: MASVS-CRYPTO-2
+    mastg_id: MASTG-TEST-0210
+    cwe: CWE-321
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0210/
+    description: SecretKeySpec initialized with printable ASCII or constant repeating bytes.
+    remediation: Generate or store symmetric keys inside AndroidKeyStore.
+    security_severity: "8.5"
+  - id: ADA-CRYPTO-004
+    title: Weak PBKDF2 Key Derivation Parameters
+    category: CRYPTO
+    masvs_id: MASVS-CRYPTO-1
+    mastg_id: MASTG-TEST-0211
+    cwe: CWE-916
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0211/
+    description: PBEKeySpec configured below 10,000 iterations or with an insufficient salt.
+    remediation: Use at least 100,000 PBKDF2-HMAC-SHA256 iterations with a 16-byte random salt.
+    security_severity: "5.3"
+  - id: ADA-CRYPTO-005
+    title: Insufficient Cryptographic Key Length
+    category: CRYPTO
+    masvs_id: MASVS-CRYPTO-1
+    mastg_id: MASTG-TEST-0209
+    cwe: CWE-326
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0209/
+    description: Asymmetric or symmetric key generator configured with weak bit length.
+    remediation: Require RSA >= 2048, EC >= 256, and AES >= 128 bits.
+    security_severity: "5.3"
+  - id: ADA-CRYPTO-006
+    title: Legacy Hash Algorithm Observed in Platform or Dependency Layer
+    category: CRYPTO
+    masvs_id: MASVS-CRYPTO-1
+    mastg_id: MASTG-TEST-0208
+    cwe: CWE-328
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0208/
+    description: MD5 or SHA-1 MessageDigest usage observed; attributed by origin so OS cache hashes are not conflated with app defects.
+    remediation: Verify whether first-party security logic uses SHA-256+; ignore non-cryptographic cache keys.
+    security_severity: "1.5"
+  - id: ADA-STOR-001
+    title: World-Accessible SharedPreferences Mode
+    category: STORAGE
+    masvs_id: MASVS-STORAGE-1
+    mastg_id: MASTG-TEST-0200
+    cwe: CWE-732
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0200/
+    description: getSharedPreferences opened with MODE_WORLD_READABLE or MODE_WORLD_WRITEABLE.
+    remediation: Always pass Context.MODE_PRIVATE.
+    security_severity: "7.4"
+  - id: ADA-STOR-002
+    title: Concrete Token or Secret Written to Plaintext SharedPreferences
+    category: STORAGE
+    masvs_id: MASVS-STORAGE-1
+    mastg_id: MASTG-TEST-0200
+    cwe: CWE-312
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0200/
+    description: Unencrypted SharedPreferences persisted a structured token or key value.
+    remediation: Encrypt sensitive tokens at rest or verify SDK storage policy.
+    security_severity: "5.3"
+  - id: ADA-STOR-003
+    title: Concrete Secret Persisted Unencrypted on Sandbox Disk
+    category: STORAGE
+    masvs_id: MASVS-STORAGE-1
+    mastg_id: MASTG-TEST-0200
+    cwe: CWE-312
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0200/
+    description: Post-run sandbox inspection found plaintext credentials in XML files.
+    remediation: Store sensitive artifacts in EncryptedSharedPreferences or AndroidKeyStore-wrapped files.
+    security_severity: "7.4"
+  - id: ADA-STOR-004
+    title: World-Accessible Internal Storage File
+    category: STORAGE
+    masvs_id: MASVS-STORAGE-1
+    mastg_id: MASTG-TEST-0201
+    cwe: CWE-732
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0201/
+    description: Internal sandbox file created or persisted with world-readable/writable POSIX permissions.
+    remediation: Use Context.MODE_PRIVATE and restrict file POSIX permissions to 0600.
+    security_severity: "7.4"
+  - id: ADA-STOR-006
+    title: Sensitive At-Rest Preferences or Unencrypted SQLite Databases Present
+    category: STORAGE
+    masvs_id: MASVS-STORAGE-1
+    mastg_id: MASTG-TEST-0202
+    cwe: CWE-312
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0202/
+    description: Unencrypted SQLite databases or preference stores containing user/account/chat/session/draft data.
+    remediation: Encrypt sensitive local databases using SQLCipher with AndroidKeyStore-backed keys.
+    security_severity: "5.3"
+  - id: ADA-COMP-001
+    title: Debug or Tooling Component Exported in Non-Debuggable Build
+    category: PLATFORM
+    masvs_id: MASVS-PLATFORM-1
+    mastg_id: MASTG-TEST-0225
+    cwe: CWE-489
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0225/
+    description: A development/preview/inspection activity or service is exported without permission in a release app.
+    remediation: Move tooling dependencies to debugImplementation so release manifests do not export them.
+    security_severity: "5.3"
+  - id: ADA-COMP-002
+    title: Unprotected Exported Components Exposed to Arbitrary Apps
+    category: PLATFORM
+    masvs_id: MASVS-PLATFORM-1
+    mastg_id: MASTG-TEST-0226
+    cwe: CWE-926
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0226/
+    description: Exported Activities, Services, BroadcastReceivers, or ContentProviders declare no signature/custom permission.
+    remediation: Set android:exported="false" for internal components or guard external entry points with permissions.
+    security_severity: "5.3"
+  - id: ADA-WEB-001
+    title: JavaScript Interface Exposed Over Untrusted WebView Content
+    category: WEBVIEW
+    masvs_id: MASVS-PLATFORM-2
+    mastg_id: MASTG-TEST-0230
+    cwe: CWE-749
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0230/
+    description: WebView added a @JavascriptInterface bridge and loaded http:// or untrusted file:// content.
+    remediation: Load only trusted HTTPS origins when exposing JavaScript bridges.
+    security_severity: "7.4"
+  - id: ADA-WEB-002
+    title: WebView Universal File URL Access Enabled
+    category: WEBVIEW
+    masvs_id: MASVS-PLATFORM-2
+    mastg_id: MASTG-TEST-0230
+    cwe: CWE-200
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0230/
+    description: WebSettings.setAllowUniversalAccessFromFileURLs(true) executed at runtime.
+    remediation: Set setAllowUniversalAccessFromFileURLs(false) and setAllowFileAccess(false).
+    security_severity: "7.4"
+  - id: ADA-WEB-003
+    title: WebView Mixed Content Always Allowed
+    category: WEBVIEW
+    masvs_id: MASVS-PLATFORM-2
+    mastg_id: MASTG-TEST-0230
+    cwe: CWE-319
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0230/
+    description: WebSettings.setMixedContentMode(MIXED_CONTENT_ALWAYS_ALLOW) observed at runtime.
+    remediation: Set WebSettings.MIXED_CONTENT_NEVER_ALLOW.
+    security_severity: "5.3"
+  - id: ADA-WEB-004
+    title: WebView Ignores TLS Certificate Errors via SslErrorHandler.proceed()
+    category: WEBVIEW
+    masvs_id: MASVS-PLATFORM-2
+    mastg_id: MASTG-TEST-0230
+    cwe: CWE-295
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0230/
+    description: WebViewClient called SslErrorHandler.proceed() during SSL error handling.
+    remediation: Always call handler.cancel() in onReceivedSslError.
+    security_severity: "8.5"
+  - id: ADA-IPC-001
+    title: First-Party Implicit Mutable PendingIntent
+    category: IPC
+    masvs_id: MASVS-PLATFORM-1
+    mastg_id: MASTG-TEST-0227
+    cwe: CWE-927
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0227/
+    description: App code created an implicit PendingIntent without FLAG_IMMUTABLE.
+    remediation: Set FLAG_IMMUTABLE and an explicit target component or package.
+    security_severity: "5.3"
+  - id: ADA-PRIV-001
+    title: Sensitive Secret Written to Global Clipboard or Logcat
+    category: PRIVACY
+    masvs_id: MASVS-STORAGE-2
+    mastg_id: MASTG-TEST-0205
+    cwe: CWE-200
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0205/
+    description: Application wrote a credential/secret pattern to ClipboardManager or Logcat.
+    remediation: Avoid copying or logging sensitive credentials and strip debug logs in release builds.
+    security_severity: "5.3"
+  - id: ADA-RES-001
+    title: Shell or Writable-Binary Subprocess Executed from App Code
+    category: PROCESS
+    masvs_id: MASVS-STORAGE-2
+    mastg_id: MASTG-TEST-0206
+    cwe: CWE-78
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0206/
+    description: App code spawned an interactive shell or writable binary subprocess.
+    remediation: Avoid invoking shell interpreters; use native Android APIs.
+    security_severity: "5.3"
+  - id: ADA-RES-002
+    title: Dynamic Code Loaded From Writable Path
+    category: LIBLOAD
+    masvs_id: MASVS-CODE-4
+    mastg_id: MASTG-TEST-0235
+    cwe: CWE-732
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-CODE/MASTG-TEST-0235/
+    description: BaseDexClassLoader loaded code from /sdcard, /storage/emulated, or /data/local/tmp.
+    remediation: Load only signed code bundled inside the APK.
+    security_severity: "8.5"
+  - id: ADA-RES-003
+    title: Application Debuggable Flag Enabled
+    category: RESILIENCE
+    masvs_id: MASVS-RESILIENCE-1
+    mastg_id: MASTG-TEST-0240
+    cwe: CWE-489
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-RESILIENCE/MASTG-TEST-0240/
+    description: ApplicationInfo.FLAG_DEBUGGABLE is active at runtime.
+    remediation: Ensure release builds set android:debuggable="false".
+    security_severity: "5.3"
+  - id: ADA-EXEC-001
+    title: Subprocess Execution Telemetry
+    category: PROCESS
+    masvs_id: MASVS-RESILIENCE-1
+    mastg_id: MASTG-TEST-0241
+    cwe: CWE-78
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-RESILIENCE/MASTG-TEST-0241/
+    description: ProcessBuilder/Runtime.exec observed in framework or application layers.
+    remediation: Avoid shell invocation on untrusted input; framework telemetry calls are informational.
+    security_severity: "1.5"
+
+positive_controls:
+  - id: CTL-NET-PINNING
+    title: Certificate Pinning Configured (OkHttp)
+    category: TLS
+    events:
+      - CERTIFICATE_PINNING_CONFIGURED
+    control_category: TLS
+    masvs_ids:
+      - MASVS-NETWORK-2
+    detail_template: "CertificatePinner pattern={pattern|*}"
+  - id: CTL-CRYPTO-KEYSTORE
+    title: Hardware-Backed AndroidKeyStore Usage
+    category: CRYPTO
+    events:
+      - KEYSTORE_HARDWARE_USAGE
+      - KEYSTORE_HARDWARE_BACKED
+    control_category: CRYPTO
+    masvs_ids:
+      - MASVS-CRYPTO-2
+    detail_template: "AndroidKeyStore / KeyInfo hardware-backed key storage verified at runtime."
+  - id: CTL-STORAGE-ENCPREFS
+    title: EncryptedSharedPreferences Active
+    category: PREFS
+    events:
+      - ENCRYPTED_PREFS_CREATE
+    control_category: STORAGE
+    masvs_ids:
+      - MASVS-STORAGE-1
+    detail_template: "EncryptedSharedPreferences initialized ({name|prefs})"
+  - id: CTL-RES-FLAGSECURE
+    title: Window FLAG_SECURE Screenshot Protection
+    category: RESILIENCE
+    events:
+      - FLAG_SECURE_SET
+    control_category: RESILIENCE
+    masvs_ids:
+      - MASVS-RESILIENCE-1
+      - MASVS-STORAGE-2
+    detail_template: "Activity window enforced FLAG_SECURE against screen capture."
+  - id: CTL-AUTH-BIOMETRIC
+    title: CryptoObject-Bound Biometric Authentication
+    category: AUTH
+    events:
+      - BIOMETRIC_CRYPTO_BOUND
+    control_category: AUTH
+    masvs_ids:
+      - MASVS-AUTH-2
+    detail_template: "BiometricPrompt bound authentication to a hardware KeyStore CryptoObject."
+
+runtime_rules:
+  - id: ADA-NET-002
+    title: Custom X509TrustManager Accepts Untrusted Certificates
+    category: TLS
+    cvss_vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-295]
+    masvs_ids: [MASVS-NETWORK-1]
+    match_category: TLS
+    match_events: [TRUSTMANAGER_BYPASS_PROVEN]
+    dedupe_key_template: "trustmanager:{className|CustomTrustManager}"
+    proof_template: "Active in-process verification passed an untrusted self-signed X.509 probe certificate to checkServerTrusted() and returned without throwing CertificateException."
+    impact: "Full TLS MITM interception and tampering for all connections using this SSLContext."
+    remediation: "Remove custom TrustManager bypasses and rely on Android default TrustManager and Network Security Config."
+    evidence_summary_template: "className={className|CustomTrustManager}"
+
+  - id: ADA-NET-003
+    title: Permissive HostnameVerifier Accepts Mismatched Hostnames
+    category: TLS
+    cvss_vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-295]
+    masvs_ids: [MASVS-NETWORK-1]
+    match_category: TLS
+    match_events: [HOSTNAME_VERIFIER_BYPASS_PROVEN]
+    dedupe_key_template: "hostnameverifier:{className|CustomHostnameVerifier}"
+    proof_template: "Active in-process verification called verify(\"ada-untrusted-probe.invalid\", proxySession) and received true."
+    impact: "Any publicly CA-signed certificate for an unrelated domain can impersonate target HTTPS APIs."
+    remediation: "Use HttpsURLConnection.getDefaultHostnameVerifier() or OkHttp's strict default hostname verifier."
+    evidence_summary_template: "className={className|CustomHostnameVerifier}"
+
+  - id: ADA-NET-004
+    title: Credentials/Tokens Transmitted Over Cleartext HTTP
+    category: NETWORK
+    cvss_vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-319, CWE-287]
+    masvs_ids: [MASVS-NETWORK-1, MASVS-AUTH-1]
+    match_category: NETWORK
+    match_events: [CLEARTEXT_CREDENTIAL_HEADER_PROVEN]
+    dedupe_key_template: "http-cred:{url|http://}:{header|Authorization}"
+    proof_template: "Observed outbound http:// request carrying sensitive header '{header|Authorization}'."
+    impact: "Passive network attackers can steal live bearer tokens, API keys, or session cookies directly."
+    remediation: "Migrate endpoint to HTTPS with TLS 1.2+ and enforce usesCleartextTraffic=\"false\"."
+    evidence_summary_template: "url={url|http://} header={header|Authorization}"
+
+  - id: ADA-NET-001
+    title: Cleartext HTTP Traffic Observed
+    category: NETWORK
+    cvss_vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-319]
+    masvs_ids: [MASVS-NETWORK-1]
+    match_category: NETWORK
+    match_events: [CLEARTEXT_HTTP_PROVEN]
+    dedupe_key_template: "http:{url|http://}"
+    proof_template: "Application or embedded component initiated an unencrypted outbound http:// request."
+    impact: "Exposes request/response payloads to passive sniffing and active MITM tampering."
+    remediation: "Enforce HTTPS across all non-loopback endpoints and disable cleartext traffic."
+    evidence_summary_template: "url={url|http://}"
+
+  - id: ADA-WEB-001
+    title: WebView JavaScript Bridge Exposed to Untrusted Content
+    category: WEBVIEW
+    cvss_vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-749]
+    masvs_ids: [MASVS-PLATFORM-2]
+    match_category: WEBVIEW
+    match_events: [JS_BRIDGE_UNTRUSTED_URL_PROVEN]
+    dedupe_key_template: "wvbridge:{interfaceName|bridge}:{url|untrusted}"
+    proof_template: "Same WebView instance exposed @JavascriptInterface '{interfaceName|bridge}' while loading untrusted origin {url|untrusted}."
+    impact: "Loaded untrusted content can invoke native bridge methods directly."
+    remediation: "Restrict addJavascriptInterface strictly to verified HTTPS first-party origins or migrate to WebMessagePort."
+    evidence_summary_template: "interface={interfaceName|bridge} url={url|untrusted}"
+
+  - id: ADA-WEB-002
+    title: WebView Universal File URL Access Enabled
+    category: WEBVIEW
+    cvss_vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-200]
+    masvs_ids: [MASVS-PLATFORM-2]
+    match_category: WEBVIEW
+    match_events: [UNIVERSAL_FILE_ACCESS_PROVEN]
+    dedupe_key_template: "webview:universal-file-access"
+    proof_template: "WebSettings.setAllowUniversalAccessFromFileURLs(true) executed at runtime."
+    impact: "Malicious file:// HTML can exfiltrate internal sandbox files across origins."
+    remediation: "Set setAllowUniversalAccessFromFileURLs(false) and setAllowFileAccess(false)."
+    evidence_summary_template: "setting=allowUniversalAccessFromFileURLs value=true"
+
+  - id: ADA-WEB-003
+    title: WebView Mixed Content Always Allowed
+    category: WEBVIEW
+    cvss_vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:H/A:N
+    cwe_ids: [CWE-319]
+    masvs_ids: [MASVS-PLATFORM-2, MASVS-NETWORK-1]
+    match_category: WEBVIEW
+    match_events: [MIXED_CONTENT_PROVEN]
+    dedupe_key_template: "webview:mixed-content"
+    proof_template: "WebSettings.setMixedContentMode(MIXED_CONTENT_ALWAYS_ALLOW) observed at runtime."
+    impact: "Allows unencrypted scripts/subresources inside HTTPS WebViews."
+    remediation: "Set WebSettings.MIXED_CONTENT_NEVER_ALLOW."
+    evidence_summary_template: "mode=MIXED_CONTENT_ALWAYS_ALLOW"
+
+  - id: ADA-WEB-004
+    title: WebView Ignores TLS Certificate Errors via SslErrorHandler.proceed()
+    category: WEBVIEW
+    cvss_vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-295]
+    masvs_ids: [MASVS-PLATFORM-2, MASVS-NETWORK-1]
+    match_category: WEBVIEW
+    match_events: [SSL_ERROR_PROCEED_PROVEN]
+    dedupe_key_template: "wvssl:{className|WebViewClient}"
+    proof_template: "WebViewClient called SslErrorHandler.proceed() during SSL error handling."
+    impact: "Allows active MITM attackers to inject malicious web content and steal cookies."
+    remediation: "Always call handler.cancel() in onReceivedSslError."
+    evidence_summary_template: "className={className|WebViewClient}"
+
+  - id: ADA-CRYPTO-001
+    title: Insecure Symmetric Cipher or ECB Mode Used for Encryption
+    category: CRYPTO
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-327]
+    masvs_ids: [MASVS-CRYPTO-1]
+    match_category: CRYPTO
+    match_events: [WEAK_CIPHER_ENCRYPT_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "cipher-enc:{transformation|ECB/Legacy}"
+    proof_template: "Cipher.init(ENCRYPT_MODE) invoked in app code using '{transformation|ECB/Legacy}'."
+    impact: "Leaks plaintext patterns (ECB) or relies on broken ciphers (DES/RC4)."
+    remediation: "Migrate to AES/GCM/NoPadding with random 96-bit IVs."
+    evidence_summary_template: "transformation={transformation|ECB/Legacy}"
+
+  - id: ADA-CRYPTO-003
+    title: Hardcoded Low-Entropy Key Material Passed to SecretKeySpec
+    category: CRYPTO
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-321]
+    masvs_ids: [MASVS-CRYPTO-1, MASVS-CRYPTO-2]
+    match_category: CRYPTO
+    match_events: [HARDCODED_KEY_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "hardkey:{algorithm|AES}:{keyFingerprint|unknown}"
+    proof_template: "SecretKeySpec received a printable-ASCII or single-byte-repeated buffer directly from app code."
+    impact: "Embedded symmetric keys can be extracted from the APK to decrypt or forge protected payloads."
+    remediation: "Derive keys inside hardware-backed AndroidKeyStore."
+    evidence_summary_template: "algorithm={algorithm|AES} fingerprint={keyFingerprint|unknown}"
+
+  - id: ADA-STOR-001
+    title: World-Readable or World-Writable SharedPreferences Mode
+    category: STORAGE
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-732]
+    masvs_ids: [MASVS-STORAGE-1]
+    match_category: PREFS
+    match_events: [WORLD_ACCESSIBLE_PREFS_PROVEN]
+    dedupe_key_template: "world-prefs:{name|prefs}"
+    proof_template: "Context.getSharedPreferences opened with legacy world-accessible mode bits."
+    impact: "Other co-resident apps can read or tamper with preference values."
+    remediation: "Use Context.MODE_PRIVATE or EncryptedSharedPreferences."
+    evidence_summary_template: "prefs={name|prefs}"
+
+  - id: ADA-STOR-002
+    title: Verified Secret/Token Written to Unencrypted SharedPreferences
+    category: STORAGE
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-312]
+    masvs_ids: [MASVS-STORAGE-1]
+    match_category: PREFS
+    match_events: [PLAINTEXT_SECRET_PROVEN]
+    dedupe_key_template: "plaintext-pref:{key|secret}:{secretType|SECRET}"
+    proof_template: "Unencrypted SharedPreferences persisted a concrete {secretType|SECRET} value."
+    impact: "Readable via backups, device compromise, or root filesystem inspection."
+    remediation: "Store sensitive tokens in EncryptedSharedPreferences backed by AndroidKeyStore."
+    evidence_summary_template: "key={key|secret} secretType={secretType|SECRET}"
+
+  - id: ADA-PRIV-001
+    title: Concrete Token/Private Key Written to Android Logcat
+    category: PRIVACY
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-532]
+    masvs_ids: [MASVS-STORAGE-2]
+    match_category: RESILIENCE
+    match_events: [LOG_SECRET_LEAK_PROVEN]
+    dedupe_key_template: "log-secret:{tag|log}:{secretType|SECRET}"
+    proof_template: "android.util.Log logged a verified {secretType|SECRET} token/credential value."
+    impact: "Capturable via ADB bugreports or diagnostic log readers."
+    remediation: "Strip secret logging and configure R8 -assumenosideeffects rules for release builds."
+    evidence_summary_template: "tag={tag|log} secretType={secretType|SECRET}"
+
+  - id: ADA-IPC-001
+    title: Implicit Mutable PendingIntent Created in App Code
+    category: IPC
+    cvss_vector: CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:H/A:N
+    cwe_ids: [CWE-927]
+    masvs_ids: [MASVS-PLATFORM-1]
+    match_category: IPC
+    match_events: [IMPLICIT_MUTABLE_PENDING_INTENT_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "pi:{method|PendingIntent}:{flags|0}"
+    proof_template: "PendingIntent.{method|PendingIntent} created with FLAG_MUTABLE (flags={flags|0}) wrapping an implicit Intent (null component and null package) from app code."
+    impact: "Allows third-party receivers to hijack Intent action/component with the app's privileges."
+    remediation: "Pass PendingIntent.FLAG_IMMUTABLE or explicitly set ComponentName/Package."
+    evidence_summary_template: "method={method|PendingIntent} flags={flags|0}"
+
+  - id: ADA-RES-001
+    title: Shell/Writable-Binary Subprocess Executed from App Code
+    category: PROCESS
+    cvss_vector: CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:L
+    cwe_ids: [CWE-78]
+    masvs_ids: [MASVS-CODE-4]
+    match_category: PROCESS
+    match_events: [UNSAFE_EXEC_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "exec:{command|sh -c}"
+    proof_template: "First-party app code spawned an interactive shell (sh -c) or binary from writable storage."
+    impact: "Enables command injection or tampered binary execution."
+    remediation: "Avoid invoking shell interpreters; use native Android APIs."
+    evidence_summary_template: "command={command|sh -c}"
+
+  - id: ADA-RES-002
+    title: Dynamic Code Loaded From Shared/Writable Storage
+    category: LIBLOAD
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N
+    cwe_ids: [CWE-732]
+    masvs_ids: [MASVS-CODE-4]
+    match_category: LIBLOAD
+    match_events: [WRITABLE_CODE_LOAD_PROVEN]
+    dedupe_key_template: "writable-dex:{path|writable}"
+    proof_template: "BaseDexClassLoader loaded code from /sdcard, /storage/emulated, or /data/local/tmp."
+    impact: "Enables arbitrary code tampering or replacement outside the signed APK."
+    remediation: "Load only signed code bundled inside the read-only APK/AAB."
+    evidence_summary_template: "path={path|writable}"
+
+  - id: ADA-STOR-004
+    title: World-Accessible Internal Storage File Opened
+    category: STORAGE
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N
+    cwe_ids: [CWE-732]
+    masvs_ids: [MASVS-STORAGE-1]
+    match_category: STORAGE
+    match_events: [FILE_OPEN_OUTPUT]
+    exclude_origins: [ANDROID_FRAMEWORK]
+    conditions:
+      - field: mode
+        op: bitmask_any
+        value: 3
+    dedupe_key_template: "file-mode:{name|<file>}:{mode|0}"
+    proof_template: "openFileOutput('{name|<file>}', mode={mode|0}) grants MODE_WORLD_READABLE/WRITEABLE access."
+    impact: "Any app or local user on the device can read or overwrite internal application data."
+    remediation: "Use Context.MODE_PRIVATE (0) or EncryptedFile."
+    evidence_summary_template: "name={name|<file>} mode={mode|0}"
+
+  - id: ADA-NET-001
+    title: Cleartext HTTP Port 80 Socket Connection
+    category: NETWORK
+    cvss_vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-319]
+    masvs_ids: [MASVS-NETWORK-1]
+    match_category: NETWORK
+    match_events: [NATIVE_CONNECT]
+    conditions:
+      - field: port
+        op: eq
+        value: 80
+      - field: ip
+        op: not_starts_with
+        value: "127."
+      - field: ip
+        op: not_starts_with
+        value: "10.0.2."
+    dedupe_key_template: "native-http:{ip|<ip>}:80"
+    proof_template: "Native libc connect() targeted {ip|<ip>}:80 without TLS."
+    impact: "Cleartext HTTP traffic is vulnerable to network sniffing and tampering."
+    remediation: "Enforce HTTPS/TLS across native and framework network clients."
+    evidence_summary_template: "ip={ip|<ip>} port=80"
+
+  - id: ADA-CRYPTO-004
+    title: Weak PBKDF2 Key Derivation Parameters
+    category: CRYPTO
+    cvss_vector: CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-916]
+    masvs_ids: [MASVS-CRYPTO-1]
+    match_category: CRYPTO
+    match_events: [WEAK_PBKDF2_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "pbkdf2:{iterationCount|0}:{saltLen|0}"
+    proof_template: "PBEKeySpec initialized with iterationCount={iterationCount|0}, saltLen={saltLen|0} (below recommended 10,000+ iterations / 8+ byte salt)."
+    impact: "Low iteration counts or short salts drastically speed up offline brute-force attacks."
+    remediation: "Use at least 100,000 PBKDF2-HMAC-SHA256 iterations with a 16-byte random salt."
+    evidence_summary_template: "iterationCount={iterationCount|0} saltLen={saltLen|0}"
+
+  - id: ADA-CRYPTO-005
+    title: Insufficient Cryptographic Key Length
+    category: CRYPTO
+    cvss_vector: CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-326]
+    masvs_ids: [MASVS-CRYPTO-1]
+    match_category: CRYPTO
+    match_events: [WEAK_KEY_SIZE_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "weak-key:{algorithm|unknown}:{keySize|0}"
+    proof_template: "Key generator initialized with {algorithm|unknown} keySize={keySize|0} bits."
+    impact: "Short asymmetric or symmetric key sizes can be factored or brute-forced."
+    remediation: "Require RSA >= 2048 bits, EC >= 256 bits, and AES >= 128 bits."
+    evidence_summary_template: "algorithm={algorithm|unknown} keySize={keySize|0}"
+
+  - id: ADA-PRIV-001
+    title: Sensitive Secret Written to System Clipboard
+    category: PRIVACY
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N
+    cwe_ids: [CWE-200]
+    masvs_ids: [MASVS-STORAGE-2]
+    match_category: PRIVACY
+    match_events: [CLIPBOARD_SECRET_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "clipboard:{secretType|SECRET}"
+    proof_template: "ClipboardManager.setPrimaryClip() wrote a {secretType|SECRET} token to global clipboard."
+    impact: "Background apps or keyboard caches may read clipboard contents."
+    remediation: "Avoid copying sensitive credentials to clipboard or mark ClipDescription as sensitive with auto-clear."
+    evidence_summary_template: "secretType={secretType|SECRET} value={valuePreview|[REDACTED]}"
+
+  - id: ADA-RES-003
+    title: Application Runtime Has FLAG_DEBUGGABLE Enabled
+    category: RESILIENCE
+    cvss_vector: CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N
+    cwe_ids: [CWE-489]
+    masvs_ids: [MASVS-RESILIENCE-1]
+    match_category: SESSION
+    match_events: [APP_DEBUGGABLE_PROVEN]
+    skip_when_ignore_debuggable: true
+    dedupe_key_template: "app:debuggable"
+    proof_template: "ApplicationInfo.FLAG_DEBUGGABLE (0x2) is active in the running target."
+    impact: "Allows non-root ADB JDWP debugging and sandbox inspection via run-as."
+    remediation: "Ensure release builds set android:debuggable=\"false\"."
+    evidence_summary_template: "package={$target_package}"

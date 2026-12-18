@@ -1,0 +1,290 @@
+{
+  "masvs_version": "v2.1.0",
+  "masvs_controls": {
+    "MASVS-STORAGE-1": {
+      "id": "MASVS-STORAGE-1",
+      "group": "Storage",
+      "statement": "The app securely stores sensitive data.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1/"
+    },
+    "MASVS-STORAGE-2": {
+      "id": "MASVS-STORAGE-2",
+      "group": "Storage",
+      "statement": "The app prevents leakage of sensitive data.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2/"
+    },
+    "MASVS-CRYPTO-1": {
+      "id": "MASVS-CRYPTO-1",
+      "group": "Cryptography",
+      "statement": "The app employs current strong cryptography and uses it according to industry best practices.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1/"
+    },
+    "MASVS-CRYPTO-2": {
+      "id": "MASVS-CRYPTO-2",
+      "group": "Cryptography",
+      "statement": "The app performs key management according to industry best practices.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-2/"
+    },
+    "MASVS-AUTH-1": {
+      "id": "MASVS-AUTH-1",
+      "group": "Authentication",
+      "statement": "The app uses secure authentication and authorization protocols and follows the relevant best practices.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-AUTH-1/"
+    },
+    "MASVS-AUTH-2": {
+      "id": "MASVS-AUTH-2",
+      "group": "Authentication",
+      "statement": "The app performs local authentication securely according to the platform best practices.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-AUTH-2/"
+    },
+    "MASVS-NETWORK-1": {
+      "id": "MASVS-NETWORK-1",
+      "group": "Network Communication",
+      "statement": "The app secures all network traffic according to the current best practices.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1/"
+    },
+    "MASVS-NETWORK-2": {
+      "id": "MASVS-NETWORK-2",
+      "group": "Network Communication",
+      "statement": "The app performs identity pinning for all remote endpoints under the developer's control.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2/"
+    },
+    "MASVS-PLATFORM-1": {
+      "id": "MASVS-PLATFORM-1",
+      "group": "Platform Interaction",
+      "statement": "The app uses platform APIs and IPC mechanisms securely.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/"
+    },
+    "MASVS-PLATFORM-2": {
+      "id": "MASVS-PLATFORM-2",
+      "group": "Platform Interaction",
+      "statement": "The app executes WebViews securely.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2/"
+    },
+    "MASVS-CODE-4": {
+      "id": "MASVS-CODE-4",
+      "group": "Code Quality",
+      "statement": "The app validates and sanitizes all untrusted inputs and dynamic code sources.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-CODE-4/"
+    },
+    "MASVS-RESILIENCE-1": {
+      "id": "MASVS-RESILIENCE-1",
+      "group": "Resilience",
+      "statement": "The app validates the integrity of the platform and execution environment.",
+      "url": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1/"
+    }
+  },
+  "mastg_tests": {
+    "MASTG-TEST-0200": {
+      "id": "MASTG-TEST-0200",
+      "title": "Testing Local Storage for Sensitive Data in SharedPreferences",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0200/"
+    },
+    "MASTG-TEST-0201": {
+      "id": "MASTG-TEST-0201",
+      "title": "Testing File Permissions in Internal and External Storage",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0201/"
+    },
+    "MASTG-TEST-0202": {
+      "id": "MASTG-TEST-0202",
+      "title": "Testing Unencrypted SQLite Databases for Sensitive Data",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0202/"
+    },
+    "MASTG-TEST-0205": {
+      "id": "MASTG-TEST-0205",
+      "title": "Testing Sensitive Data Exposure via Clipboard",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0205/"
+    },
+    "MASTG-TEST-0206": {
+      "id": "MASTG-TEST-0206",
+      "title": "Testing Logs for Sensitive Data",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0206/"
+    },
+    "MASTG-TEST-0208": {
+      "id": "MASTG-TEST-0208",
+      "title": "Testing Cryptographic Configurations and Weak Algorithms",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0208/"
+    },
+    "MASTG-TEST-0209": {
+      "id": "MASTG-TEST-0209",
+      "title": "Testing Cryptographic Key Lengths",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0209/"
+    },
+    "MASTG-TEST-0210": {
+      "id": "MASTG-TEST-0210",
+      "title": "Testing for Hardcoded Cryptographic Keys",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0210/"
+    },
+    "MASTG-TEST-0211": {
+      "id": "MASTG-TEST-0211",
+      "title": "Testing Password-Based Key Derivation Functions",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0211/"
+    },
+    "MASTG-TEST-0214": {
+      "id": "MASTG-TEST-0214",
+      "title": "Testing Cleartext Traffic and Network Security Config",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0214/"
+    },
+    "MASTG-TEST-0216": {
+      "id": "MASTG-TEST-0216",
+      "title": "Testing Endpoint Identity Verification (TrustManager)",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0216/"
+    },
+    "MASTG-TEST-0217": {
+      "id": "MASTG-TEST-0217",
+      "title": "Testing Hostname Verification",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0217/"
+    },
+    "MASTG-TEST-0225": {
+      "id": "MASTG-TEST-0225",
+      "title": "Testing Exported Debug or Tooling Components",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0225/"
+    },
+    "MASTG-TEST-0226": {
+      "id": "MASTG-TEST-0226",
+      "title": "Testing Exported Components Without Permission Guards",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0226/"
+    },
+    "MASTG-TEST-0227": {
+      "id": "MASTG-TEST-0227",
+      "title": "Testing Implicit and Mutable PendingIntents",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0227/"
+    },
+    "MASTG-TEST-0230": {
+      "id": "MASTG-TEST-0230",
+      "title": "Testing WebView Security Configuration and JavaScript Bridges",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-PLATFORM/MASTG-TEST-0230/"
+    },
+    "MASTG-TEST-0235": {
+      "id": "MASTG-TEST-0235",
+      "title": "Testing Dynamic Code Loading From Untrusted Paths",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-CODE/MASTG-TEST-0235/"
+    },
+    "MASTG-TEST-0240": {
+      "id": "MASTG-TEST-0240",
+      "title": "Testing Whether the App is Debuggable",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-RESILIENCE/MASTG-TEST-0240/"
+    },
+    "MASTG-TEST-0241": {
+      "id": "MASTG-TEST-0241",
+      "title": "Testing Subprocess Execution and Runtime Diagnostics",
+      "url": "https://mas.owasp.org/MASTG/tests/android/MASVS-RESILIENCE/MASTG-TEST-0241/"
+    }
+  },
+  "cwe_weaknesses": {
+    "CWE-78": {
+      "id": "CWE-78",
+      "name": "Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')",
+      "description": "The product constructs an OS command using externally-influenced input without properly neutralizing special elements.",
+      "url": "https://cwe.mitre.org/data/definitions/78.html"
+    },
+    "CWE-200": {
+      "id": "CWE-200",
+      "name": "Exposure of Sensitive Information to an Unauthorized Actor",
+      "description": "The product exposes sensitive information to an actor not explicitly authorized to access it.",
+      "url": "https://cwe.mitre.org/data/definitions/200.html"
+    },
+    "CWE-287": {
+      "id": "CWE-287",
+      "name": "Improper Authentication",
+      "description": "When an actor claims to have a given identity, the product does not prove or insufficiently proves the claim.",
+      "url": "https://cwe.mitre.org/data/definitions/287.html"
+    },
+    "CWE-295": {
+      "id": "CWE-295",
+      "name": "Improper Certificate Validation",
+      "description": "The product does not validate, or incorrectly validates, a certificate.",
+      "url": "https://cwe.mitre.org/data/definitions/295.html"
+    },
+    "CWE-297": {
+      "id": "CWE-297",
+      "name": "Improper Validation of Certificate with Host Mismatch",
+      "description": "The product receives a certificate for a host but fails to verify that the certificate matches the expected hostname.",
+      "url": "https://cwe.mitre.org/data/definitions/297.html"
+    },
+    "CWE-312": {
+      "id": "CWE-312",
+      "name": "Cleartext Storage of Sensitive Information",
+      "description": "The product stores sensitive information in cleartext within a resource accessible to another sphere.",
+      "url": "https://cwe.mitre.org/data/definitions/312.html"
+    },
+    "CWE-319": {
+      "id": "CWE-319",
+      "name": "Cleartext Transmission of Sensitive Information",
+      "description": "The product transmits sensitive or security-critical data in cleartext in a communication channel vulnerable to sniffing.",
+      "url": "https://cwe.mitre.org/data/definitions/319.html"
+    },
+    "CWE-321": {
+      "id": "CWE-321",
+      "name": "Use of Hard-coded Cryptographic Key",
+      "description": "Use of a hard-coded cryptographic key significantly undermines authentication or encryption guarantees.",
+      "url": "https://cwe.mitre.org/data/definitions/321.html"
+    },
+    "CWE-326": {
+      "id": "CWE-326",
+      "name": "Inadequate Encryption Strength",
+      "description": "The product stores or transmits sensitive data using an encryption scheme too weak for the sensitivity level.",
+      "url": "https://cwe.mitre.org/data/definitions/326.html"
+    },
+    "CWE-327": {
+      "id": "CWE-327",
+      "name": "Use of a Broken or Risky Cryptographic Algorithm",
+      "description": "Use of a broken or risky cryptographic algorithm exposes encrypted data to decryption or forgery.",
+      "url": "https://cwe.mitre.org/data/definitions/327.html"
+    },
+    "CWE-328": {
+      "id": "CWE-328",
+      "name": "Use of Weak Hash",
+      "description": "The product uses a weak hash algorithm whose security guarantees are no longer valid.",
+      "url": "https://cwe.mitre.org/data/definitions/328.html"
+    },
+    "CWE-329": {
+      "id": "CWE-329",
+      "name": "Generation of Predictable IV with CBC Mode",
+      "description": "The product generates and uses a predictable or static Initialization Vector for symmetric encryption.",
+      "url": "https://cwe.mitre.org/data/definitions/329.html"
+    },
+    "CWE-489": {
+      "id": "CWE-489",
+      "name": "Active Debug Code",
+      "description": "The application is deployed with debugging code or flags active that grant unintended access.",
+      "url": "https://cwe.mitre.org/data/definitions/489.html"
+    },
+    "CWE-532": {
+      "id": "CWE-532",
+      "name": "Insertion of Sensitive Information into Log File",
+      "description": "Sensitive information written to log files may be accessible to unauthorized parties.",
+      "url": "https://cwe.mitre.org/data/definitions/532.html"
+    },
+    "CWE-732": {
+      "id": "CWE-732",
+      "name": "Incorrect Permission Assignment for Critical Resource",
+      "description": "Permissions are assigned in a way that permits unintended actors to read or modify a critical resource.",
+      "url": "https://cwe.mitre.org/data/definitions/732.html"
+    },
+    "CWE-749": {
+      "id": "CWE-749",
+      "name": "Exposed Dangerous Method or Function",
+      "description": "The product provides an API or bridge function accessible to untrusted execution contexts.",
+      "url": "https://cwe.mitre.org/data/definitions/749.html"
+    },
+    "CWE-916": {
+      "id": "CWE-916",
+      "name": "Use of Password Hash With Insufficient Computational Effort",
+      "description": "Key derivation or password hashing uses insufficient work factors to resist offline guessing.",
+      "url": "https://cwe.mitre.org/data/definitions/916.html"
+    },
+    "CWE-926": {
+      "id": "CWE-926",
+      "name": "Improper Export of Android Application Components",
+      "description": "The Android application exports a component without adequate permission checks.",
+      "url": "https://cwe.mitre.org/data/definitions/926.html"
+    },
+    "CWE-927": {
+      "id": "CWE-927",
+      "name": "Use of Implicit Intent for Sensitive Communication",
+      "description": "An implicit Intent allows third-party apps to intercept or modify sensitive IPC messages.",
+      "url": "https://cwe.mitre.org/data/definitions/927.html"
+    }
+  }
+}

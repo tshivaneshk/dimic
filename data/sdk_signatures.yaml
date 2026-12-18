@@ -1,0 +1,383 @@
+schema_version: "1.0"
+sdks:
+  - sdk_id: sentry-android
+    display_name: Sentry Android SDK
+    ecosystem: Maven
+    package_coord: io.sentry:sentry-android
+    package_prefixes: ["io.sentry."]
+    url_host_patterns: ["ingest.sentry.io", "sentry.io"]
+    url_version_regexes: []
+    native_libs: ["libsentry.so", "libsentry-android.so"]
+    structural_hints: ["sentry"]
+
+  - sdk_id: firebase-common
+    display_name: Firebase Common SDK
+    ecosystem: Maven
+    package_coord: com.google.firebase:firebase-common
+    package_prefixes: ["com.google.firebase.FirebaseApp", "com.google.firebase.components.", "com.google.firebase.platforminfo.", "com.google.firebase.heartbeatinfo."]
+    url_host_patterns: ["firebaseinstallations.googleapis.com", "firebaselogging-pa.googleapis.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["firebase-common", "FirebaseApp"]
+
+  - sdk_id: firebase-analytics
+    display_name: Firebase Analytics
+    ecosystem: Maven
+    package_coord: com.google.firebase:firebase-analytics
+    package_prefixes: ["com.google.firebase.analytics.", "com.google.android.gms.measurement."]
+    url_host_patterns: ["app-measurement.com", "app-analytics-services.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["measurement", "app_measurement"]
+
+  - sdk_id: firebase-messaging
+    display_name: Firebase Cloud Messaging
+    ecosystem: Maven
+    package_coord: com.google.firebase:firebase-messaging
+    package_prefixes: ["com.google.firebase.messaging.", "com.google.firebase.iid."]
+    url_host_patterns: ["fcm.googleapis.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["fcm"]
+
+  - sdk_id: firebase-crashlytics
+    display_name: Firebase Crashlytics
+    ecosystem: Maven
+    package_coord: com.google.firebase:firebase-crashlytics
+    package_prefixes: ["com.google.firebase.crashlytics."]
+    url_host_patterns: ["firebase-settings.crashlytics.com", "reports.crashlytics.com"]
+    url_version_regexes: []
+    native_libs: ["libcrashlytics.so"]
+    structural_hints: ["crashlytics"]
+
+  - sdk_id: firebase-auth
+    display_name: Firebase Authentication
+    ecosystem: Maven
+    package_coord: com.google.firebase:firebase-auth
+    package_prefixes: ["com.google.firebase.auth."]
+    url_host_patterns: ["identitytoolkit.googleapis.com", "securetoken.googleapis.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: firebase-appcheck
+    display_name: Firebase App Check
+    ecosystem: Maven
+    package_coord: com.google.firebase:firebase-appcheck
+    package_prefixes: ["com.google.firebase.appcheck."]
+    url_host_patterns: ["firebaseappcheck.googleapis.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: play-services-base
+    display_name: Google Play Services
+    ecosystem: Maven
+    package_coord: com.google.android.gms:play-services-base
+    package_prefixes: ["com.google.android.gms.", "com.google.android.play.", "com.google.android.datatransport."]
+    url_host_patterns: ["play.googleapis.com", "www.googleapis.com", "android.clients.google.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["gms"]
+
+  - sdk_id: facebook-android-sdk
+    display_name: Facebook Android SDK
+    ecosystem: Maven
+    package_coord: com.facebook.android:facebook-android-sdk
+    package_prefixes: ["com.facebook."]
+    url_host_patterns: ["graph.facebook.com", "graph.instagram.com", "connect.facebook.net"]
+    url_version_regexes:
+      - "(?:sdk_version|fb_sdk_version)=([0-9]+\\.[0-9]+\\.[0-9]+)"
+      - "FacebookSDK(?:Android)?/([0-9]+\\.[0-9]+\\.[0-9]+)"
+    native_libs: []
+    structural_hints: ["com.facebook.FacebookSdk"]
+
+  - sdk_id: mux-stats
+    display_name: Mux Stats SDK
+    ecosystem: Maven
+    package_coord: com.mux.stats.sdk:mux-stats-sdk-exoplayer
+    package_prefixes: ["com.mux."]
+    url_host_patterns: ["litix.io", "mux.com", "stream.mux.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["mux"]
+
+  - sdk_id: okhttp
+    display_name: Square OkHttp
+    ecosystem: Maven
+    package_coord: com.squareup.okhttp3:okhttp
+    package_prefixes: ["okhttp3.", "okio."]
+    url_host_patterns: []
+    url_version_regexes: ["okhttp/([0-9]+\\.[0-9]+\\.[0-9]+)"]
+    native_libs: []
+    structural_hints: ["okhttp3.internal", "ConnectionPool"]
+
+  - sdk_id: retrofit
+    display_name: Square Retrofit
+    ecosystem: Maven
+    package_coord: com.squareup.retrofit2:retrofit
+    package_prefixes: ["retrofit2."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["retrofit2"]
+
+  - sdk_id: cronet
+    display_name: Chromium Cronet
+    ecosystem: Maven
+    package_coord: org.chromium.net:cronet-embedded
+    package_prefixes: ["org.chromium.net."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: ["libcronet.so"]
+    structural_hints: ["cronet"]
+
+  - sdk_id: volley
+    display_name: Android Volley
+    ecosystem: Maven
+    package_coord: com.android.volley:volley
+    package_prefixes: ["com.android.volley."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["volley"]
+
+  - sdk_id: media3-exoplayer
+    display_name: AndroidX Media3 / ExoPlayer
+    ecosystem: Maven
+    package_coord: androidx.media3:media3-exoplayer
+    package_prefixes: ["androidx.media3.", "com.google.android.exoplayer2."]
+    url_host_patterns: []
+    url_version_regexes: ["ExoPlayerLib/([0-9]+\\.[0-9]+\\.[0-9]+)"]
+    native_libs: []
+    structural_hints: ["exoplayer"]
+
+  - sdk_id: androidx-work
+    display_name: AndroidX WorkManager
+    ecosystem: Maven
+    package_coord: androidx.work:work-runtime
+    package_prefixes: ["androidx.work."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["androidx.work.impl.WorkDatabase", "workmanager"]
+
+  - sdk_id: androidx-room
+    display_name: AndroidX Room
+    ecosystem: Maven
+    package_coord: androidx.room:room-runtime
+    package_prefixes: ["androidx.room."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["room_master_table"]
+
+  - sdk_id: androidx-datastore
+    display_name: AndroidX DataStore
+    ecosystem: Maven
+    package_coord: androidx.datastore:datastore-preferences
+    package_prefixes: ["androidx.datastore."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: [".preferences_pb"]
+
+  - sdk_id: androidx-security-crypto
+    display_name: Jetpack Security Crypto
+    ecosystem: Maven
+    package_coord: androidx.security:security-crypto
+    package_prefixes: ["androidx.security.crypto."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["__androidx_security_crypto_encrypted_prefs__"]
+
+  - sdk_id: androidx-biometric
+    display_name: AndroidX Biometric
+    ecosystem: Maven
+    package_coord: androidx.biometric:biometric
+    package_prefixes: ["androidx.biometric."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: appsflyer
+    display_name: AppsFlyer Android SDK
+    ecosystem: Maven
+    package_coord: com.appsflyer:af-android-sdk
+    package_prefixes: ["com.appsflyer."]
+    url_host_patterns: ["appsflyer.com", "appsflyersdk.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["appsflyer"]
+
+  - sdk_id: adjust
+    display_name: Adjust Android SDK
+    ecosystem: Maven
+    package_coord: com.adjust.sdk:adjust-android
+    package_prefixes: ["com.adjust.sdk."]
+    url_host_patterns: ["app.adjust.com", "analytics.adjust.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["adjust"]
+
+  - sdk_id: amplitude
+    display_name: Amplitude Android SDK
+    ecosystem: Maven
+    package_coord: com.amplitude:analytics-android
+    package_prefixes: ["com.amplitude."]
+    url_host_patterns: ["api2.amplitude.com", "api.amplitude.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["amplitude"]
+
+  - sdk_id: mixpanel
+    display_name: Mixpanel Android SDK
+    ecosystem: Maven
+    package_coord: com.mixpanel.android:mixpanel-android
+    package_prefixes: ["com.mixpanel."]
+    url_host_patterns: ["api.mixpanel.com", "decide.mixpanel.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["mixpanel"]
+
+  - sdk_id: braze
+    display_name: Braze Android SDK
+    ecosystem: Maven
+    package_coord: com.braze:android-sdk-ui
+    package_prefixes: ["com.braze.", "com.appboy."]
+    url_host_patterns: ["braze.com", "appboy.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["braze"]
+
+  - sdk_id: revenuecat
+    display_name: RevenueCat Purchases SDK
+    ecosystem: Maven
+    package_coord: com.revenuecat.purchases:purchases
+    package_prefixes: ["com.revenuecat."]
+    url_host_patterns: ["api.revenuecat.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["revenuecat"]
+
+  - sdk_id: stripe-android
+    display_name: Stripe Android SDK
+    ecosystem: Maven
+    package_coord: com.stripe:stripe-android
+    package_prefixes: ["com.stripe.android."]
+    url_host_patterns: ["api.stripe.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: glide
+    display_name: Glide Image Loader
+    ecosystem: Maven
+    package_coord: com.github.bumptech.glide:glide
+    package_prefixes: ["com.bumptech.glide."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["image_manager_disk_cache"]
+
+  - sdk_id: coil
+    display_name: Coil Image Loader
+    ecosystem: Maven
+    package_coord: io.coil-kt:coil
+    package_prefixes: ["coil.", "coil3."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: gson
+    display_name: Google Gson
+    ecosystem: Maven
+    package_coord: com.google.code.gson:gson
+    package_prefixes: ["com.google.gson."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: moshi
+    display_name: Square Moshi
+    ecosystem: Maven
+    package_coord: com.squareup.moshi:moshi
+    package_prefixes: ["com.squareup.moshi."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: jackson-databind
+    display_name: FasterXML Jackson Databind
+    ecosystem: Maven
+    package_coord: com.fasterxml.jackson.core:jackson-databind
+    package_prefixes: ["com.fasterxml.jackson."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: bouncycastle
+    display_name: BouncyCastle Crypto Provider
+    ecosystem: Maven
+    package_coord: org.bouncycastle:bcprov-jdk18on
+    package_prefixes: ["org.bouncycastle."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["BcKeyStoreSpi"]
+
+  - sdk_id: conscrypt
+    display_name: Conscrypt TLS Provider
+    ecosystem: Maven
+    package_coord: org.conscrypt:conscrypt-android
+    package_prefixes: ["org.conscrypt."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: ["libconscrypt_jni.so"]
+    structural_hints: []
+
+  - sdk_id: google-ads
+    display_name: Google Mobile Ads / AdMob
+    ecosystem: Maven
+    package_coord: com.google.android.gms:play-services-ads
+    package_prefixes: ["com.google.android.gms.ads.", "com.google.ads."]
+    url_host_patterns: ["googleads.g.doubleclick.net", "pagead2.googlesyndication.com"]
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: ["admob"]
+
+  - sdk_id: chromium-webview
+    display_name: Android System WebView / Chromium
+    ecosystem: Android
+    package_coord: com.google.android.webview
+    package_prefixes: ["org.chromium.android_webview.", "com.android.webview."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: ["libwebviewchromium.so"]
+    structural_hints: ["WebViewChromium"]
+
+  - sdk_id: google-protobuf
+    display_name: Protocol Buffers Java
+    ecosystem: Maven
+    package_coord: com.google.protobuf:protobuf-javalite
+    package_prefixes: ["com.google.protobuf."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []
+
+  - sdk_id: coroutines-android
+    display_name: KotlinX Coroutines Android
+    ecosystem: Maven
+    package_coord: org.jetbrains.kotlinx:kotlinx-coroutines-android
+    package_prefixes: ["kotlinx.coroutines."]
+    url_host_patterns: []
+    url_version_regexes: []
+    native_libs: []
+    structural_hints: []

@@ -1,0 +1,6 @@
+profile: developer
+redaction: true
+brand_name: Android Dynamic Analyzer
+accent_color: "#0f766e"
+evidence_page_size: 100
+suppressions: []

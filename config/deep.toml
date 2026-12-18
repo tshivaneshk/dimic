@@ -1,0 +1,49 @@
+# Deep dynamic analysis profile: full Java + optional native hooks + custom app discovery.
+profile_name = "deep"
+
+[session]
+channel_capacity = 8192
+db_batch_size = 256
+db_flush_interval_ms = 200
+finalization_timeout_secs = 45
+max_memory_mb = 1024
+dedup_cache_capacity = 16384
+dedup_cooldown_ms = 2000
+sampling_rate = 1.0
+
+[correlation]
+window_secs = 300
+max_tracked_entries = 16384
+
+[privacy]
+capture_sensitive_data = false
+redact_in_backend = true
+fingerprint_salt_mode = "per_session"
+
+[instrumentation]
+native_hooks = true
+custom_app_hooks = true
+stack_traces = true
+max_stack_depth = 16
+crypto_hooks = true
+database_hooks = true
+file_hooks = true
+prefs_hooks = true
+datastore_hooks = true
+network_hooks = true
+webview_hooks = true
+auth_hooks = true
+ipc_hooks = true
+privacy_hooks = true
+resilience_hooks = true
+
+[intelligence]
+offline = false
+sync_on_start = true
+request_timeout_secs = 15
+max_retries = 4
+cache_ttl_hours = 24
+
+[retention]
+max_persisted_events = 2000000
+keep_days = 90
