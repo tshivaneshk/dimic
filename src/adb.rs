@@ -16,6 +16,19 @@ impl RootMode {
             Self::SuDashC => "su-c",
         }
     }
+
+    pub fn wrap(&self, shell_cmd: &str) -> String {
+        let escaped = shell_cmd.replace('\'', "'\\''");
+        match self {
+            Self::DirectRoot => shell_cmd.to_string(),
+            Self::SuZero => format!("su 0 sh -c '{escaped}'"),
+            Self::SuDashC => format!("su -c '{escaped}'"),
+        }
+    }
+}
+
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 #[derive(Debug, Clone)]
@@ -123,22 +136,12 @@ impl AdbClient {
     }
 
     pub fn run_root(&self, serial: &str, mode: RootMode, shell_cmd: &str) -> Result<String> {
-        let escaped = shell_cmd.replace('\'', "'\\''");
-        let wrapped = match mode {
-            RootMode::DirectRoot => shell_cmd.to_string(),
-            RootMode::SuZero => format!("su 0 sh -c '{escaped}'"),
-            RootMode::SuDashC => format!("su -c '{escaped}'"),
-        };
+        let wrapped = mode.wrap(shell_cmd);
         self.run(Some(serial), &["shell", &wrapped])
     }
 
     pub fn run_root_bytes(&self, serial: &str, mode: RootMode, shell_cmd: &str) -> Result<Vec<u8>> {
-        let escaped = shell_cmd.replace('\'', "'\\''");
-        let wrapped = match mode {
-            RootMode::DirectRoot => shell_cmd.to_string(),
-            RootMode::SuZero => format!("su 0 sh -c '{escaped}'"),
-            RootMode::SuDashC => format!("su -c '{escaped}'"),
-        };
+        let wrapped = mode.wrap(shell_cmd);
         self.run_bytes(Some(serial), &["shell", &wrapped])
     }
 
@@ -256,14 +259,38 @@ pub fn validate_serial(serial: &str) -> Result<()> {
 }
 
 pub fn validate_package(pkg: &str) -> Result<()> {
-    if pkg.is_empty()
-        || !pkg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
+    let mut parts = pkg.split('.');
+    let valid = !pkg.is_empty()
+        && pkg.starts_with(|c: char| c.is_ascii_alphabetic())
+        && parts.all(|seg| {
+            !seg.is_empty() && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    if !valid {
         return Err(AnalyzerError::Validation(format!(
             "invalid package identifier '{pkg}'"
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_package_rejects_option_injection_and_bad_chars() {
+        assert!(validate_package("com.example.app").is_ok());
+        assert!(validate_package("com.example.app_v2").is_ok());
+        assert!(validate_package("-p").is_err());
+        assert!(validate_package("-foo.bar").is_err());
+        assert!(validate_package("com..app").is_err());
+        assert!(validate_package("com.example;id").is_err());
+        assert!(validate_package("").is_err());
+    }
+
+    #[test]
+    fn sh_quote_escapes_single_quotes() {
+        assert_eq!(sh_quote("abc"), "'abc'");
+        assert_eq!(sh_quote("a'b"), "'a'\\''b'");
+    }
 }

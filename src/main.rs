@@ -192,7 +192,10 @@ fn dispatch(cli: Cli) -> Result<()> {
                 res.summary.dependencies_count,
                 res.summary.advisories_count
             );
-            println!("Report: {}", res.session_dir.join("report.html").display());
+            println!(
+                "Report: {}",
+                res.session_dir.join("report/index.html").display()
+            );
             Ok(())
         }
         Commands::Vulnintel { action } => match action {

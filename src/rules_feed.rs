@@ -967,11 +967,13 @@ fn read_verified_cached_text(path: &Path, expected_sha256: Option<&str>) -> Opti
     if !path.is_file() {
         return None;
     }
+    let exp = expected_sha256?;
+    if exp.trim().is_empty() {
+        return None;
+    }
     let text = fs::read_to_string(path).ok()?;
-    if let Some(exp) = expected_sha256 {
-        if sha256_hex(&text) != exp {
-            return None;
-        }
+    if sha256_hex(&text) != exp {
+        return None;
     }
     Some(text)
 }

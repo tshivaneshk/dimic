@@ -119,6 +119,8 @@ struct OsvAffected {
 
 #[derive(Deserialize)]
 struct OsvRange {
+    #[serde(default, rename = "type")]
+    range_type: String,
     #[serde(default)]
     events: Vec<OsvEvent>,
 }
@@ -406,17 +408,17 @@ impl LiveVulnIntel {
                 );
                 let (vex_status, vex_justification) = if dep.exercised {
                     (
-                        "exploitable".to_string(),
+                        "in_triage".to_string(),
                         format!(
-                            "Observed runtime version {ver} matches affected range {} while component classes executed.",
+                            "Observed runtime version {ver} matches affected range {} and component classes were exercised; exploitability requires manual verification.",
                             rec.affected_versions
                         ),
                     )
                 } else {
                     (
-                        "not_affected".to_string(),
+                        "in_triage".to_string(),
                         format!(
-                            "Packaged dependency version {ver} was not exercised in observed runtime classes."
+                            "Packaged dependency version {ver} was not observed executing during this dynamic session; reachability is unconfirmed."
                         ),
                     )
                 };
@@ -716,23 +718,43 @@ fn format_osv_ranges(affected: &[OsvAffected]) -> Option<String> {
     let mut branches = Vec::new();
     for aff in affected {
         for range in &aff.ranges {
+            if range.range_type.eq_ignore_ascii_case("GIT") {
+                continue;
+            }
             let mut intro: Option<String> = None;
+            let mut had_bound_for_intro = false;
             for ev in &range.events {
                 if let Some(i) = &ev.introduced {
+                    if let Some(prev) = intro.take() {
+                        if !had_bound_for_intro {
+                            branches.push(format!(">={prev}"));
+                        }
+                    }
                     intro = if i == "0" { None } else { Some(i.clone()) };
+                    had_bound_for_intro = false;
+                    if i == "0" && range.events.len() == 1 {
+                        branches.push("*".to_string());
+                    }
                 }
                 if let Some(fixed) = &ev.fixed {
+                    had_bound_for_intro = true;
                     if let Some(lo) = intro.take() {
                         branches.push(format!(">={lo},<{fixed}"));
                     } else {
                         branches.push(format!("<{fixed}"));
                     }
                 } else if let Some(last) = &ev.last_affected {
+                    had_bound_for_intro = true;
                     if let Some(lo) = intro.take() {
                         branches.push(format!(">={lo},<={last}"));
                     } else {
                         branches.push(format!("<={last}"));
                     }
+                }
+            }
+            if let Some(lo) = intro {
+                if !had_bound_for_intro {
+                    branches.push(format!(">={lo}"));
                 }
             }
         }
@@ -873,6 +895,33 @@ mod tests {
         let (matches, _) = intel.match_dependencies(&deps).unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].dependency_version, "4.9.0");
-        assert_eq!(matches[0].vex_status, "exploitable");
+        assert_eq!(matches[0].vex_status, "in_triage");
+    }
+
+    #[test]
+    fn format_osv_ranges_skips_git_and_keeps_unfixed_introduced() {
+        let affected = vec![OsvAffected {
+            ranges: vec![
+                OsvRange {
+                    range_type: "GIT".into(),
+                    events: vec![OsvEvent {
+                        introduced: Some("deadbeef".into()),
+                        fixed: Some("cafebabe".into()),
+                        last_affected: None,
+                    }],
+                },
+                OsvRange {
+                    range_type: "ECOSYSTEM".into(),
+                    events: vec![OsvEvent {
+                        introduced: Some("2.0.0".into()),
+                        fixed: None,
+                        last_affected: None,
+                    }],
+                },
+            ],
+            versions: vec![],
+        }];
+        let out = format_osv_ranges(&affected).unwrap();
+        assert_eq!(out, ">=2.0.0");
     }
 }

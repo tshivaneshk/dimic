@@ -1,4 +1,4 @@
-use crate::adb::{validate_package, AdbClient, RootMode};
+use crate::adb::{sh_quote, validate_package, AdbClient, RootMode};
 use crate::types::{
     mask_secret_preview, DatabaseFileInfo, EventOrigin, Finding, Result, SandboxDump,
     SandboxFileInfo, Severity, SharedPrefFileInfo,
@@ -41,10 +41,10 @@ pub fn inspect_sandbox_at_rest(
     if let Ok(list) = adb.run_root(
         serial,
         root,
-        &format!("ls -la {pref_dir} 2>/dev/null || true"),
+        &format!("ls -la {} 2>/dev/null || true", sh_quote(&pref_dir)),
     ) {
         for (file, size, perms) in parse_ls_la(&list) {
-            if !file.ends_with(".xml") {
+            if !file.ends_with(".xml") || !is_safe_device_filename(&file) {
                 continue;
             }
             let encrypted =
@@ -53,7 +53,10 @@ pub fn inspect_sandbox_at_rest(
             let mut sample_keys = Vec::new();
 
             if !encrypted {
-                if let Ok(xml) = adb.run_root(serial, root, &format!("cat '{pref_dir}/{file}'")) {
+                let full_pref = format!("{pref_dir}/{file}");
+                if let Ok(xml) =
+                    adb.run_root(serial, root, &format!("cat {}", sh_quote(&full_pref)))
+                {
                     let (kcnt, keys) = extract_pref_keys(&xml);
                     key_count = kcnt;
                     sample_keys = keys;
@@ -117,18 +120,23 @@ pub fn inspect_sandbox_at_rest(
     if let Ok(list) = adb.run_root(
         serial,
         root,
-        &format!("ls -la {db_dir} 2>/dev/null || true"),
+        &format!("ls -la {} 2>/dev/null || true", sh_quote(&db_dir)),
     ) {
         for (file, size, _) in parse_ls_la(&list) {
-            if file.ends_with("-journal") || file.ends_with("-wal") || file.ends_with("-shm") {
+            if file.ends_with("-journal")
+                || file.ends_with("-wal")
+                || file.ends_with("-shm")
+                || !is_safe_device_filename(&file)
+            {
                 continue;
             }
             let full = format!("{db_dir}/{file}");
+            let full_q = sh_quote(&full);
             let header = adb
                 .run_root(
                     serial,
                     root,
-                    &format!("head -c 16 '{full}' 2>/dev/null || true"),
+                    &format!("head -c 16 {full_q} 2>/dev/null || true"),
                 )
                 .unwrap_or_default();
             let encrypted = !header.starts_with("SQLite format 3");
@@ -137,7 +145,7 @@ pub fn inspect_sandbox_at_rest(
                 if let Ok(tbl_out) = adb.run_root(
                     serial,
                     root,
-                    &format!("sqlite3 '{full}' '.tables' 2>/dev/null || true"),
+                    &format!("sqlite3 {full_q} '.tables' 2>/dev/null || true"),
                 ) {
                     for tok in tbl_out.split_whitespace() {
                         if tables.len() < 40 {
@@ -159,7 +167,7 @@ pub fn inspect_sandbox_at_rest(
     if let Ok(list) = adb.run_root(
         serial,
         root,
-        &format!("ls -la {files_dir} 2>/dev/null || true"),
+        &format!("ls -la {} 2>/dev/null || true", sh_quote(&files_dir)),
     ) {
         for (file, size, perms) in parse_ls_la(&list).into_iter().take(60) {
             let world_acc = is_world_accessible(&perms);
@@ -222,6 +230,17 @@ fn classify_sandbox_file_origin(file: &str) -> EventOrigin {
     }
 }
 
+fn is_safe_device_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+}
+
 fn parse_ls_la(output: &str) -> Vec<(String, u64, String)> {
     let mut rows = Vec::new();
     for line in output.lines() {
@@ -238,18 +257,43 @@ fn parse_ls_la(output: &str) -> Vec<(String, u64, String)> {
             continue;
         }
         let size = parts
-            .iter()
-            .rev()
-            .nth(3)
+            .get(4)
             .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| {
+                parts
+                    .iter()
+                    .rev()
+                    .nth(3)
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
             .unwrap_or(0);
-        let Some(name) = parts.last() else {
+        // Extract filename preserving spaces (after the timestamp field HH:MM or YYYY).
+        let name = if let Some(idx) = parts.iter().position(|p| {
+            (p.len() == 5
+                && p.as_bytes()[2] == b':'
+                && p.chars()
+                    .enumerate()
+                    .all(|(i, c)| i == 2 || c.is_ascii_digit()))
+                || (p.len() == 4 && p.chars().all(|c| c.is_ascii_digit()))
+        }) {
+            if let Some(time_tok) = parts.get(idx) {
+                if let Some(pos) = trimmed.find(time_tok) {
+                    trimmed[pos + time_tok.len()..].trim().to_string()
+                } else {
+                    parts[idx + 1..].join(" ")
+                }
+            } else {
+                continue;
+            }
+        } else if let Some(last) = parts.last() {
+            (*last).to_string()
+        } else {
             continue;
         };
-        if *name == "." || *name == ".." {
+        if name.is_empty() || name == "." || name == ".." {
             continue;
         }
-        rows.push(((*name).to_string(), size, perms.to_string()));
+        rows.push((name, size, perms.to_string()));
     }
     rows
 }
@@ -367,5 +411,19 @@ mod tests {
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].secret_type, "JWT_TOKEN");
         assert!(!res[0].redacted_preview.contains("abcdefghijkl"));
+    }
+
+    #[test]
+    fn filename_validation_and_ls_parsing_with_spaces() {
+        assert!(is_safe_device_filename("app_prefs.xml"));
+        assert!(!is_safe_device_filename("evil';id;.xml"));
+        assert!(!is_safe_device_filename("../secret.xml"));
+        assert!(!is_safe_device_filename("sub/file.xml"));
+
+        let ls = "-rw-rw---- 1 u0_a123 u0_a123 42 2026-12-19 10:15 my prefs.xml\n";
+        let rows = parse_ls_la(ls);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "my prefs.xml");
+        assert_eq!(rows[0].1, 42);
     }
 }

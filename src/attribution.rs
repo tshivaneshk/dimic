@@ -4,7 +4,6 @@ use crate::types::{
 };
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -387,42 +386,187 @@ impl AttributionEngine {
     }
 }
 
-pub fn redact_event_in_place(ev: &mut RuntimeEvent, salt: &str) {
-    static SECRET_PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+pub fn redact_string_secrets(input: &str) -> (String, bool) {
+    struct PatternSpec {
+        re: Regex,
+        preserve_group1: bool,
+    }
+    static SECRET_PATTERNS: OnceLock<Vec<PatternSpec>> = OnceLock::new();
     let pats = SECRET_PATTERNS.get_or_init(|| {
         vec![
-            Regex::new(r"(?i)(bearer\s+)?eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}").unwrap(),
-            Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----").unwrap(),
-            Regex::new(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b").unwrap(),
-            Regex::new(r"\bAIza[0-9A-Za-z\-_]{35}\b").unwrap(),
-            Regex::new(r"(?i)([?&](?:token|access_token|api_key|apikey|password|secret|session|jwt)=)[^&\s]+").unwrap(),
+            PatternSpec {
+                re: Regex::new(
+                    r"(?i)(bearer\s+)?eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+                )
+                .expect("jwt regex"),
+                preserve_group1: true,
+            },
+            PatternSpec {
+                re: Regex::new(
+                    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+                )
+                .expect("pem regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b").expect("aws regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"\bAIza[0-9A-Za-z\-_]{35}\b").expect("gcp regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"\b(?:ghp|gho|ghu)_[A-Za-z0-9]{20,}\b").expect("gh regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b").expect("stripe regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"\bxox[bpa]-[A-Za-z0-9-]{10,}\b").expect("slack regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}").expect("bearer regex"),
+                preserve_group1: true,
+            },
+            PatternSpec {
+                re: Regex::new(r"(?i)(basic\s+)[A-Za-z0-9+/=]{12,}").expect("basic regex"),
+                preserve_group1: true,
+            },
+            PatternSpec {
+                re: Regex::new(
+                    r"(?i)([?&](?:token|access_token|api_key|apikey|password|passwd|secret|session|jwt|auth)=)[^&\s]+",
+                )
+                .expect("query secret regex"),
+                preserve_group1: true,
+            },
+            PatternSpec {
+                re: Regex::new(
+                    r#"(?i)("(?:password|passwd|secret|token|access_token|refresh_token|api_key|apikey|authorization|cookie|set-cookie)"\s*:\s*")[^"]+"#,
+                )
+                .expect("json secret regex"),
+                preserve_group1: true,
+            },
         ]
     });
 
-    let mut next_fields = BTreeMap::new();
-    for (k, v) in &ev.fields {
-        if let Some(s) = v.as_str() {
-            let mut mutated = s.to_string();
-            let mut hit = false;
-            for re in pats {
-                if re.is_match(&mutated) {
-                    hit = true;
-                    mutated = re
-                        .replace_all(&mutated, |_: &regex::Captures| mask_secret_preview(s))
-                        .into_owned();
-                }
-            }
-            if hit && ev.value_fingerprint.is_none() {
-                ev.value_fingerprint = Some(salted_fingerprint(salt, s));
-            }
-            next_fields.insert(k.clone(), serde_json::Value::String(mutated));
-        } else {
-            next_fields.insert(k.clone(), v.clone());
+    let mut mutated = input.to_string();
+    let mut hit = false;
+    for spec in pats {
+        if spec.re.is_match(&mutated) {
+            hit = true;
+            mutated = spec
+                .re
+                .replace_all(&mutated, |caps: &regex::Captures| {
+                    if spec.preserve_group1 {
+                        if let Some(prefix) = caps.get(1) {
+                            let matched_secret =
+                                &caps[0][prefix.end() - caps.get(0).map_or(0, |m| m.start())..];
+                            return format!(
+                                "{}{}",
+                                prefix.as_str(),
+                                mask_secret_preview(matched_secret)
+                            );
+                        }
+                    }
+                    mask_secret_preview(&caps[0])
+                })
+                .into_owned();
         }
     }
-    let mut temp = String::new();
-    temp.zeroize();
-    ev.fields = next_fields;
+    (mutated, hit)
+}
+
+fn is_sensitive_key_name(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "password"
+            | "passwd"
+            | "secret"
+            | "token"
+            | "access_token"
+            | "refresh_token"
+            | "id_token"
+            | "api_key"
+            | "apikey"
+            | "authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-api-key"
+            | "x-auth-token"
+    )
+}
+
+fn redact_value(
+    val: &mut serde_json::Value,
+    salt: &str,
+    key_hint: Option<&str>,
+    fp: &mut Option<String>,
+) {
+    match val {
+        serde_json::Value::String(s) => {
+            if key_hint.is_some_and(is_sensitive_key_name) && !s.is_empty() && !s.contains("***") {
+                if fp.is_none() {
+                    *fp = Some(salted_fingerprint(salt, s));
+                }
+                let masked = mask_secret_preview(s);
+                s.zeroize();
+                *s = masked;
+                return;
+            }
+            let (mutated, hit) = redact_string_secrets(s);
+            if hit {
+                if fp.is_none() {
+                    *fp = Some(salted_fingerprint(salt, s));
+                }
+                s.zeroize();
+                *s = mutated;
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr.iter_mut() {
+                redact_value(item, salt, key_hint, fp);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                redact_value(v, salt, Some(k.as_str()), fp);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn redact_event_in_place(ev: &mut RuntimeEvent, salt: &str) {
+    let mut fp = ev.value_fingerprint.take();
+    for (k, v) in ev.fields.iter_mut() {
+        redact_value(v, salt, Some(k.as_str()), &mut fp);
+    }
+    if let Some(ref mut stack) = ev.stack {
+        let (mutated, hit) = redact_string_secrets(stack);
+        if hit {
+            if fp.is_none() {
+                fp = Some(salted_fingerprint(salt, stack));
+            }
+            stack.zeroize();
+            *stack = mutated;
+        }
+    }
+    if let Some(ref mut detail) = ev.origin_detail {
+        let (mutated, hit) = redact_string_secrets(detail);
+        if hit {
+            if fp.is_none() {
+                fp = Some(salted_fingerprint(salt, detail));
+            }
+            detail.zeroize();
+            *detail = mutated;
+        }
+    }
+    ev.value_fingerprint = fp;
 }
 
 pub fn extract_url_host(url_lower: &str) -> Option<&str> {
@@ -441,9 +585,82 @@ pub fn extract_url_host(url_lower: &str) -> Option<&str> {
 }
 
 fn truncate_frame(frame: &str) -> String {
-    if frame.len() <= 140 {
-        frame.to_string()
+    let mut chars = frame.chars();
+    let truncated: String = chars.by_ref().take(140).collect();
+    if chars.next().is_some() {
+        format!("{truncated}...")
     } else {
-        format!("{}...", &frame[..140])
+        truncated
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use std::collections::BTreeMap;
+
+    fn sample_event() -> RuntimeEvent {
+        RuntimeEvent {
+            schema_version: "1.0".into(),
+            session_id: "s1".into(),
+            seq: 1,
+            timestamp: Utc::now(),
+            pid: Some(1),
+            tid: Some(1),
+            process_name: Some("com.example.app".into()),
+            category: "NET".into(),
+            event: "HTTP".into(),
+            origin: EventOrigin::App,
+            origin_detail: None,
+            sdk_id: None,
+            fields: BTreeMap::new(),
+            stack: None,
+            stack_truncated: false,
+            value_fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn redacts_nested_query_and_stack_preserving_prefixes() {
+        let mut ev = sample_event();
+        ev.fields.insert(
+            "url".into(),
+            serde_json::json!("https://api.example.com/v1?token=supersecretvalue123&ok=1"),
+        );
+        ev.fields.insert(
+            "headers".into(),
+            serde_json::json!({
+                "Authorization": "Bearer opaque_token_1234567890",
+                "nested": ["ghp_12345678901234567890123456"]
+            }),
+        );
+        ev.stack = Some("com.example.A.foo?api_key=mysecretkey999".into());
+
+        redact_event_in_place(&mut ev, "salt");
+
+        let url = ev.fields["url"].as_str().unwrap();
+        assert!(url.contains("?token="));
+        assert!(!url.contains("supersecretvalue123"));
+        assert!(url.ends_with("&ok=1"));
+
+        let auth = ev.fields["headers"]["Authorization"].as_str().unwrap();
+        assert!(!auth.contains("opaque_token_1234567890"));
+
+        let nested = ev.fields["headers"]["nested"][0].as_str().unwrap();
+        assert!(!nested.contains("ghp_12345678901234567890123456"));
+
+        let stack = ev.stack.as_deref().unwrap();
+        assert!(stack.contains("?api_key="));
+        assert!(!stack.contains("mysecretkey999"));
+        assert!(ev.value_fingerprint.is_some());
+    }
+
+    #[test]
+    fn truncate_frame_handles_multibyte_utf8() {
+        let s = "é".repeat(150);
+        let t = truncate_frame(&s);
+        assert!(t.ends_with("..."));
+        assert_eq!(t.chars().count(), 143);
     }
 }

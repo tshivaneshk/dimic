@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManifestEntry {
@@ -176,25 +176,38 @@ pub fn build_cyclonedx_15_vex(
     advisories: &[AdvisoryMatch],
 ) -> serde_json::Value {
     let mut dep_refs: HashMap<&str, String> = HashMap::new();
+    let mut used_refs: BTreeSet<String> = BTreeSet::new();
     let components: Vec<serde_json::Value> = deps
         .iter()
-        .map(|d| {
-            dep_refs.insert(d.name.as_str(), d.purl.clone());
+        .enumerate()
+        .map(|(idx, d)| {
+            let bom_ref = if used_refs.insert(d.purl.clone()) {
+                d.purl.clone()
+            } else {
+                let unique = format!("{}#{}", d.purl, idx + 1);
+                used_refs.insert(unique.clone());
+                unique
+            };
+            dep_refs.insert(d.name.as_str(), bom_ref.clone());
             let mut obj = serde_json::json!({
-                "bom-ref": d.purl,
+                "bom-ref": bom_ref,
                 "type": "library",
                 "name": d.name,
-                "version": d.version.clone().unwrap_or_else(|| "unknown".into()),
                 "purl": d.purl,
                 "properties": [
                     { "name": "ecosystem", "value": d.ecosystem },
                     { "name": "detection_source", "value": d.detection_source },
                     { "name": "confidence", "value": if d.version.is_some() { "HIGH" } else { "MEDIUM" } },
-                    { "name": "exercised", "value": d.exercised.to_string() }
+                    { "name": "ada:exercised", "value": d.exercised.to_string() }
                 ]
             });
-            if let Some((grp, art)) = d.name.split_once(':') {
-                if let Some(m) = obj.as_object_mut() {
+            if let Some(m) = obj.as_object_mut() {
+                if let Some(ref ver) = d.version {
+                    if !ver.trim().is_empty() && ver != "unknown" {
+                        m.insert("version".into(), serde_json::json!(ver));
+                    }
+                }
+                if let Some((grp, art)) = d.name.split_once(':') {
                     m.insert("group".into(), serde_json::json!(grp));
                     m.insert("name".into(), serde_json::json!(art));
                 }
@@ -230,39 +243,58 @@ pub fn build_cyclonedx_15_vex(
                     m.insert("justification".into(), serde_json::json!("code_not_reachable"));
                 }
             }
-            let target_ref = dep_refs
-                .get(a.dependency_name.as_str())
-                .cloned()
-                .unwrap_or_else(|| a.dependency_name.clone());
             let rating = if let Some(score) = a.cvss_score {
-                serde_json::json!({ "score": score, "severity": cdx_sev, "method": "CVSSv31" })
+                serde_json::json!({
+                    "score": score,
+                    "severity": cdx_sev,
+                    "method": "CVSSv31",
+                    "source": { "name": a.source }
+                })
             } else {
-                serde_json::json!({ "severity": cdx_sev })
+                serde_json::json!({
+                    "severity": cdx_sev,
+                    "source": { "name": a.source }
+                })
             };
-            serde_json::json!({
+            let affects = dep_refs
+                .get(a.dependency_name.as_str())
+                .map(|r| vec![serde_json::json!({ "ref": r })])
+                .unwrap_or_default();
+            let mut vobj = serde_json::json!({
                 "id": a.advisory_id,
                 "source": { "name": a.source },
                 "ratings": [rating],
-                "cwes": cwes,
                 "description": a.summary,
                 "advisories": a.references.iter().map(|u| serde_json::json!({ "url": u })).collect::<Vec<_>>(),
                 "analysis": analysis,
-                "affects": [{ "ref": target_ref }],
+                "affects": affects,
                 "properties": [
                     { "name": "cisa_kev", "value": a.cisa_kev.to_string() },
                     { "name": "epss_score", "value": a.epss_score.map(|e| format!("{e:.4}")).unwrap_or_else(|| "unknown".into()) },
                     { "name": "priority_score", "value": format!("{:.2}", a.priority_score) }
                 ]
-            })
+            });
+            if !cwes.is_empty() {
+                if let Some(m) = vobj.as_object_mut() {
+                    m.insert("cwes".into(), serde_json::json!(cwes));
+                }
+            }
+            vobj
         })
         .collect();
 
     serde_json::json!({
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
+        "serialNumber": format!("urn:uuid:{}", summary.session_id),
         "version": 1,
         "metadata": {
             "timestamp": summary.started_at.to_rfc3339(),
+            "tools": [{
+                "vendor": "dimic",
+                "name": "android-dynamic-analyzer",
+                "version": env!("CARGO_PKG_VERSION")
+            }],
             "component": {
                 "bom-ref": format!("app:{}", summary.package_name),
                 "type": "application",
@@ -274,14 +306,48 @@ pub fn build_cyclonedx_15_vex(
     })
 }
 
+fn collect_manifest_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
+            collect_manifest_files(root, &path, out)?;
+        } else if ft.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| AnalyzerError::Integrity(format!("manifest path error: {e}")))?
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if rel != "manifest.json" && !rel.ends_with(".tmp") {
+                out.push(rel);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_safe_manifest_rel_path(rel: &str) -> bool {
+    if rel.is_empty() || rel.contains('\\') || rel.starts_with('/') {
+        return false;
+    }
+    let p = Path::new(rel);
+    let mut has_component = false;
+    for c in p.components() {
+        match c {
+            Component::Normal(_) => has_component = true,
+            _ => return false,
+        }
+    }
+    has_component
+}
+
 pub fn generate_manifest(session_dir: &Path, session_id: &str) -> Result<EvidenceManifest> {
     let mut entries = Vec::new();
-    let mut names: Vec<String> = fs::read_dir(session_dir)?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|ft| ft.is_file()))
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|name| name != "manifest.json" && name != "report.html" && !name.ends_with(".tmp"))
-        .collect();
+    let mut names = Vec::new();
+    collect_manifest_files(session_dir, session_dir, &mut names)?;
     names.sort();
 
     for rel in names {
@@ -309,13 +375,15 @@ pub fn generate_manifest(session_dir: &Path, session_id: &str) -> Result<Evidenc
 pub fn verify_manifest(session_dir: &Path) -> Result<(String, usize)> {
     let raw = fs::read_to_string(session_dir.join("manifest.json"))?;
     let manifest: EvidenceManifest = serde_json::from_str(&raw)?;
+    let mut expected_set = BTreeSet::new();
     for entry in &manifest.files {
-        if entry.relative_path.contains("..") || entry.relative_path.contains('/') {
+        if !is_safe_manifest_rel_path(&entry.relative_path) {
             return Err(AnalyzerError::Integrity(format!(
                 "unsafe path '{}' in manifest",
                 entry.relative_path
             )));
         }
+        expected_set.insert(entry.relative_path.clone());
         let target = session_dir.join(&entry.relative_path);
         if !target.exists() {
             return Err(AnalyzerError::Integrity(format!(
@@ -323,11 +391,30 @@ pub fn verify_manifest(session_dir: &Path) -> Result<(String, usize)> {
                 entry.relative_path
             )));
         }
+        let meta = fs::metadata(&target)?;
+        if meta.len() != entry.size_bytes {
+            return Err(AnalyzerError::Integrity(format!(
+                "size mismatch for '{}': expected {}, actual {}",
+                entry.relative_path,
+                entry.size_bytes,
+                meta.len()
+            )));
+        }
         let actual = sha256_file(&target)?;
         if actual != entry.sha256 {
             return Err(AnalyzerError::Integrity(format!(
                 "hash mismatch for '{}': expected {}, actual {}",
                 entry.relative_path, entry.sha256, actual
+            )));
+        }
+    }
+    let mut actual_files = Vec::new();
+    collect_manifest_files(session_dir, session_dir, &mut actual_files)?;
+    for rel in actual_files {
+        if !expected_set.contains(&rel) {
+            return Err(AnalyzerError::Integrity(format!(
+                "unlisted extra artifact '{}' found in session directory",
+                rel
             )));
         }
     }
@@ -433,6 +520,25 @@ mod tests {
         assert!(verify_manifest(dir.path()).is_ok());
 
         fs::write(dir.path().join("summary.json"), "{tampered").unwrap();
+        assert!(verify_manifest(dir.path()).is_err());
+    }
+
+    #[test]
+    fn manifest_rejects_windows_absolute_backslash_and_extra_files() {
+        assert!(!is_safe_manifest_rel_path(r"C:\Windows\System32\cmd.exe"));
+        assert!(!is_safe_manifest_rel_path(r"sub\file.json"));
+        assert!(!is_safe_manifest_rel_path("../outside.json"));
+        assert!(!is_safe_manifest_rel_path("/etc/passwd"));
+        assert!(is_safe_manifest_rel_path("report/index.html"));
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.json"), "{}").unwrap();
+        fs::create_dir_all(dir.path().join("report")).unwrap();
+        fs::write(dir.path().join("report/index.html"), "<h1>ok</h1>").unwrap();
+        generate_manifest(dir.path(), "sess-2").unwrap();
+        assert!(verify_manifest(dir.path()).is_ok());
+
+        fs::write(dir.path().join("injected.txt"), "x").unwrap();
         assert!(verify_manifest(dir.path()).is_err());
     }
 }

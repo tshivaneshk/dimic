@@ -97,13 +97,43 @@ function markHookExecuted(hookName, subsystem) {
     }
 }
 
+let _cachedThreadClass = null;
+const MAX_DEDUPE_ENTRIES = 2048;
+
+function sanitizeSql(sql) {
+    return String(sql || '')
+        .replace(/'(?:''|[^'])*'/g, '?')
+        .replace(/\b\d+(?:\.\d+)?\b/g, '?')
+        .slice(0, 140);
+}
+
+function summarizeOpaqueValue(val) {
+    const s = val ? String(val) : '';
+    if (!s) return { len: 0, class: 'empty', preview: '' };
+    const hasAlpha = /[A-Za-z]/.test(s);
+    const hasDigit = /\d/.test(s);
+    const hasSym = /[^A-Za-z0-9]/.test(s);
+    const cls = hasAlpha && hasDigit && hasSym ? 'mixed'
+        : hasAlpha && hasDigit ? 'alnum'
+        : hasDigit ? 'numeric'
+        : hasAlpha ? 'alpha' : 'symbol';
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+    }
+    return { len: s.length, class: cls, preview: `[len=${s.length},cls=${cls},h=${h.toString(16)}]` };
+}
+
 function getStackInfo() {
     if (!CONFIG.stackTraces || typeof Java === 'undefined' || !Java.available) {
         return { stack: null, frames: [], truncated: false };
     }
     try {
-        const Thread = Java.use('java.lang.Thread');
-        const elems = Thread.currentThread().getStackTrace();
+        if (!_cachedThreadClass) {
+            _cachedThreadClass = Java.use('java.lang.Thread');
+        }
+        const elems = _cachedThreadClass.currentThread().getStackTrace();
         const frames = [];
         const max = Math.max(4, CONFIG.maxStackDepth || 14);
         let truncated = false;
@@ -155,7 +185,7 @@ function emitRaw(category, event, fields, stackInfo) {
         session_id: SESSION_ID,
         seq: EVENT_SEQ,
         timestamp: nowIso(),
-        pid: TARGET_PID || Process.id,
+        pid: Process.id || TARGET_PID,
         tid: Process.getCurrentThreadId(),
         process_name: TARGET_PACKAGE || null,
         category,
@@ -179,9 +209,15 @@ function emit(category, event, fields, opts) {
         const now = Date.now();
         const st = DEDUPE_STATE.get(key) || { count: 0, lastEmitTs: 0 };
         st.count += 1;
+        if (DEDUPE_STATE.size >= MAX_DEDUPE_ENTRIES) {
+            const firstKey = DEDUPE_STATE.keys().next().value;
+            if (firstKey !== undefined) DEDUPE_STATE.delete(firstKey);
+        }
         if (st.count > CONFIG.dedupeFirstN && (now - st.lastEmitTs) < CONFIG.dedupeCooldownMs) {
             DEDUPE_STATE.set(key, st);
-            SUPPRESSED_THROTTLE_COUNTS.set(key, (SUPPRESSED_THROTTLE_COUNTS.get(key) || 0) + 1);
+            if (SUPPRESSED_THROTTLE_COUNTS.size < MAX_DEDUPE_ENTRIES || SUPPRESSED_THROTTLE_COUNTS.has(key)) {
+                SUPPRESSED_THROTTLE_COUNTS.set(key, (SUPPRESSED_THROTTLE_COUNTS.get(key) || 0) + 1);
+            }
             return;
         }
         st.lastEmitTs = now;
@@ -1156,15 +1192,18 @@ function installCryptoHooks() {
             const B64 = Java.use('android.util.Base64');
             B64.decode.overload('java.lang.String', 'int').implementation = function (str, fl) {
                 const res = this.decode(str, fl);
-                const s = str ? String(str) : '';
-                if (s.length >= 12) {
-                    emit('CRYPTO', 'BASE64_DECODE', { inputLen: s.length, outputLen: res ? res.length : 0, preview: s.slice(0, 48) }, {
-                        hookName: 'MessageDigest / Mac / PBKDF2 / KeyGen / Base64',
-                        subsystem: 'crypto',
-                        dedupeKey: `b64d:${s.slice(0, 24)}`,
-                        captureStack: true,
-                    });
-                }
+                try {
+                    const s = str ? String(str) : '';
+                    if (s.length >= 12) {
+                        const info = summarizeOpaqueValue(s);
+                        emit('CRYPTO', 'BASE64_DECODE', { inputLen: s.length, outputLen: res ? res.length : 0, preview: info.preview }, {
+                            hookName: 'MessageDigest / Mac / PBKDF2 / KeyGen / Base64',
+                            subsystem: 'crypto',
+                            dedupeKey: `b64d:${info.preview}`,
+                            captureStack: true,
+                        });
+                    }
+                } catch (_) {}
                 return res;
             };
         } catch (_) {}
@@ -1211,38 +1250,42 @@ function installStorageHooks() {
 
         const EditorImpl = Java.use('android.app.SharedPreferencesImpl$EditorImpl');
         EditorImpl.putString.implementation = function (k, v) {
-            markHookExecuted('SharedPreferences (Plaintext Concrete Secret Proof)', 'storage');
-            const valStr = v ? String(v) : '';
-            const secretType = detectConcreteSecret(valStr);
-            const stackInfo = getStackInfo();
-            emit('PREFS', 'PREFS_WRITE', {
-                key: String(k),
-                valueType: 'String',
-                valueLen: valStr.length,
-                valuePreview: secretType ? maskSecret(v) : valStr.slice(0, 48),
-            }, {
-                hookName: 'SharedPreferences (Plaintext Concrete Secret Proof)',
-                subsystem: 'storage',
-                dedupeKey: `write:${k}`,
-                stackInfo,
-            });
-            if (secretType) {
-                const fromEncryptedWrapper = stackInfo.frames.some(
-                    f => f.includes('EncryptedSharedPreferences')
-                );
-                if (!fromEncryptedWrapper) {
-                    emit('PREFS', 'PLAINTEXT_SECRET_PROVEN', {
-                        key: String(k),
-                        secretType,
-                        valuePreview: maskSecret(v),
-                    }, {
-                        hookName: 'SharedPreferences (Plaintext Concrete Secret Proof)',
-                        subsystem: 'storage',
-                        dedupeKey: `${k}:${secretType}`,
-                        stackInfo,
-                    });
+            try {
+                markHookExecuted('SharedPreferences (Plaintext Concrete Secret Proof)', 'storage');
+                const valStr = v ? String(v) : '';
+                const secretType = detectConcreteSecret(valStr);
+                const valSummary = summarizeOpaqueValue(valStr);
+                const stackInfo = secretType ? getStackInfo() : undefined;
+                emit('PREFS', 'PREFS_WRITE', {
+                    key: String(k),
+                    valueType: 'String',
+                    valueLen: valStr.length,
+                    valuePreview: secretType ? maskSecret(v) : valSummary.preview,
+                }, {
+                    hookName: 'SharedPreferences (Plaintext Concrete Secret Proof)',
+                    subsystem: 'storage',
+                    dedupeKey: `write:${k}`,
+                    stackInfo,
+                    captureStack: !secretType,
+                });
+                if (secretType) {
+                    const fromEncryptedWrapper = stackInfo && stackInfo.frames.some(
+                        f => f.includes('EncryptedSharedPreferences')
+                    );
+                    if (!fromEncryptedWrapper) {
+                        emit('PREFS', 'PLAINTEXT_SECRET_PROVEN', {
+                            key: String(k),
+                            secretType,
+                            valuePreview: maskSecret(v),
+                        }, {
+                            hookName: 'SharedPreferences (Plaintext Concrete Secret Proof)',
+                            subsystem: 'storage',
+                            dedupeKey: `${k}:${secretType}`,
+                            stackInfo,
+                        });
+                    }
                 }
-            }
+            } catch (_) {}
             return this.putString(k, v);
         };
     });
@@ -1261,21 +1304,27 @@ function installStorageHooks() {
                     return this.openDatabase(path, factory, flags);
                 };
             SQLiteDatabase.rawQuery.overload('java.lang.String', '[Ljava.lang.String;').implementation = function (sql, args) {
-                emit('STORAGE', 'SQLITE_QUERY', { sql: String(sql).slice(0, 140) }, {
-                    hookName: 'SQLite & File I/O (Universal Storage Telemetry)',
-                    subsystem: 'storage',
-                    dedupeKey: String(sql).slice(0, 64),
-                    captureStack: true,
-                });
+                try {
+                    const safeSql = sanitizeSql(sql);
+                    emit('STORAGE', 'SQLITE_QUERY', { sql: safeSql }, {
+                        hookName: 'SQLite & File I/O (Universal Storage Telemetry)',
+                        subsystem: 'storage',
+                        dedupeKey: safeSql.slice(0, 64),
+                        captureStack: true,
+                    });
+                } catch (_) {}
                 return this.rawQuery(sql, args);
             };
             SQLiteDatabase.execSQL.overload('java.lang.String').implementation = function (sql) {
-                emit('STORAGE', 'SQLITE_EXEC', { sql: String(sql).slice(0, 140) }, {
-                    hookName: 'SQLite & File I/O (Universal Storage Telemetry)',
-                    subsystem: 'storage',
-                    dedupeKey: String(sql).slice(0, 64),
-                    captureStack: true,
-                });
+                try {
+                    const safeSql = sanitizeSql(sql);
+                    emit('STORAGE', 'SQLITE_EXEC', { sql: safeSql }, {
+                        hookName: 'SQLite & File I/O (Universal Storage Telemetry)',
+                        subsystem: 'storage',
+                        dedupeKey: safeSql.slice(0, 64),
+                        captureStack: true,
+                    });
+                } catch (_) {}
                 return this.execSQL(sql);
             };
         } catch (_) {}

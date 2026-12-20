@@ -164,8 +164,20 @@ fn build_findings_csv(model: &ReportModel, include_secrets: bool) -> String {
 }
 
 fn csv_cell(s: &str) -> String {
-    let needs = s.contains(',') || s.contains('"') || s.contains('\n');
-    let escaped = s.replace('"', "\"\"");
+    let formula_risk = matches!(
+        s.as_bytes().first(),
+        Some(b'=') | Some(b'+') | Some(b'-') | Some(b'@') | Some(b'\t') | Some(b'\r')
+    );
+    let neutralized = if formula_risk {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
+    let needs = neutralized.contains(',')
+        || neutralized.contains('"')
+        || neutralized.contains('\n')
+        || neutralized.contains('\r');
+    let escaped = neutralized.replace('"', "\"\"");
     if needs {
         format!("\"{escaped}\"")
     } else {
@@ -533,13 +545,15 @@ pub fn render_main_html(model: &ReportModel) -> String {
         for f in &model.findings {
             let ev_link_html = if f.evidence_links.is_empty() {
                 String::new()
-            } else {
+            } else if is_safe_href(&f.evidence_links[0]) {
                 format!(
                     " &bull; <a href=\"{}\">Open Evidence ({})</a>",
                     esc(&f.evidence_links[0]),
                     f.events_jsonl_line
                         .map_or_else(|| "events".into(), |l| format!("events.jsonl:{l}"))
                 )
+            } else {
+                String::new()
             };
             let _ = write!(
                 html,
@@ -592,12 +606,16 @@ pub fn render_main_html(model: &ReportModel) -> String {
                         .taxonomy_references
                         .iter()
                         .map(|t| {
-                            format!(
-                                "<a href=\"{}\" target=\"_blank\" rel=\"noopener\"><code>{}</code></a> ({})",
-                                esc(&t.url),
-                                esc(&t.id),
-                                esc(&t.title),
-                            )
+                            if is_safe_href(&t.url) {
+                                format!(
+                                    "<a href=\"{}\" target=\"_blank\" rel=\"noopener\"><code>{}</code></a> ({})",
+                                    esc(&t.url),
+                                    esc(&t.id),
+                                    esc(&t.title),
+                                )
+                            } else {
+                                format!("<code>{}</code> ({})", esc(&t.id), esc(&t.title))
+                            }
                         })
                         .collect();
                     format!(
@@ -973,6 +991,21 @@ fn sev_icon(s: Severity) -> &'static str {
     }
 }
 
+fn is_safe_href(url: &str) -> bool {
+    let t = url.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return true;
+    }
+    if lower.starts_with("evidence/") && !lower.contains("..") && !lower.contains(':') {
+        return true;
+    }
+    false
+}
+
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -988,7 +1021,7 @@ fn esc(s: &str) -> String {
     out
 }
 
-const HTML_HEAD: &str = r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const HTML_HEAD: &str = r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <style>
 :root{--bg:#f8fafc;--panel:#ffffff;--alt:#f1f5f9;--border:#cbd5e1;--text:#0f172a;--muted:#475569;--accent:#0f766e;--crit:#b91c1c;--high:#c2410c;--med:#a16207;--low:#1d4ed8;--ok:#15803d}
 :root[data-theme=dark]{--bg:#0b1120;--panel:#111827;--alt:#1e293b;--border:#334155;--text:#f1f5f9;--muted:#94a3b8;--accent:#2dd4bf}
@@ -1019,12 +1052,36 @@ table{width:100%;border-collapse:collapse;font-size:.85rem;font-variant-numeric:
 code,pre.code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--alt);border:1px solid var(--border);border-radius:4px;padding:1px 4px;font-size:.8rem}pre.code{padding:8px;overflow-x:auto}
 .ev-wrap{max-width:1280px;margin:0 auto;padding:20px}
 @media(max-width:860px){.layout{flex-direction:column}.sidebar{width:100%;height:auto;position:static}.toc{flex-direction:row;flex-wrap:wrap}}
-@media print{.sidebar,.toolbar,.btn,.copy-btn{display:none!important}.main{max-width:100%;padding:0}.panel{break-inside:avoid-page;border:none;padding:8px 0}details{open:true}}
+@media print{.sidebar,.toolbar,.btn,.copy-btn{display:none!important}.main{max-width:100%;padding:0}.panel{break-inside:avoid-page;border:none;padding:8px 0}}
 </style>"##;
 
 const HTML_FOOT: &str = r##"<script>
 function cp(t){if(navigator.clipboard)navigator.clipboard.writeText(t);}
 function filterFindings(){var s=document.getElementById('f-sev').value,o=document.getElementById('f-own').value,q=document.getElementById('f-q').value.toLowerCase();document.querySelectorAll('.finding-card').forEach(function(c){var okS=!s||c.getAttribute('data-sev')===s;var okO=!o||c.getAttribute('data-own')===o;var okQ=!q||c.textContent.toLowerCase().indexOf(q)!==-1;c.style.display=(okS&&okO&&okQ)?'':'none';});try{location.hash=encodeURIComponent(s+'|'+o+'|'+q);}catch(_){}}
+window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true;});});
 (function(){var b=document.getElementById('theme-btn');try{var t=localStorage.getItem('ada_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(_){}
 if(b)b.addEventListener('click',function(){var d=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',d);try{localStorage.setItem('ada_theme',d)}catch(_){}});})();
 </script></body></html>"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn href_filter_blocks_javascript_and_data_schemes() {
+        assert!(is_safe_href("https://mas.owasp.org/MASVS/"));
+        assert!(is_safe_href("http://example.com"));
+        assert!(is_safe_href("evidence/network.html#e-1"));
+        assert!(!is_safe_href("javascript:alert(1)"));
+        assert!(!is_safe_href("data:text/html,<script>alert(1)</script>"));
+        assert!(!is_safe_href("evidence/../secret.html"));
+    }
+
+    #[test]
+    fn csv_cell_neutralizes_formulas() {
+        assert_eq!(csv_cell("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0");
+        assert_eq!(csv_cell("+1+1"), "'+1+1");
+        assert_eq!(csv_cell("@SUM(A1)"), "'@SUM(A1)");
+        assert_eq!(csv_cell("ok,val"), "\"ok,val\"");
+    }
+}

@@ -218,7 +218,6 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     let mut total_received: u64 = 0;
     let mut total_persisted: u64 = 0;
     let mut total_throttled: u64 = 0;
-    let total_dropped: u64 = 0;
     let mut total_malformed: u64 = 0;
     let mut unknown_origin_events: u64 = 0;
     let mut hooks: BTreeMap<String, HookCoverage> = BTreeMap::new();
@@ -227,6 +226,7 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     let mut api_monitor: Vec<ApiMonitorEntry> = Vec::with_capacity(256);
     let mut termination_reason = "COMPLETED".to_string();
     let mut last_draw = Instant::now() - Duration::from_secs(1);
+    let mut tui_snapshot_dirty = false;
 
     loop {
         if stop_flag.load(Ordering::Relaxed) {
@@ -263,6 +263,7 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                 let now = Instant::now();
                 match serde_json::from_str::<RuntimeEvent>(&raw) {
                     Ok(mut ev) => {
+                        redact_event_in_place(&mut ev, &salt);
                         if ev.category == "SESSION" && ev.event == "FLUSH_SUMMARY" {
                             if let Some(arr) = ev.fields.get("hooks").and_then(|v| v.as_array()) {
                                 for item in arr {
@@ -305,19 +306,7 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                             }
                             jsonl.write_event(&ev)?;
                             total_persisted += 1;
-                            if tui.is_some() {
-                                tui_state.total_received = total_received + total_throttled;
-                                tui_state.total_persisted = total_persisted;
-                                tui_state.total_throttled = total_throttled;
-                                tui_state.total_malformed = total_malformed;
-                                tui_state.sync_verifier_snapshots(
-                                    verifier.findings_map(),
-                                    verifier.controls_map(),
-                                    verifier.dependencies_map(),
-                                    verifier.destinations_map(),
-                                    &hooks,
-                                );
-                            }
+                            tui_snapshot_dirty = true;
                             continue;
                         }
 
@@ -350,7 +339,6 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                             }
                         }
 
-                        redact_event_in_place(&mut ev, &salt);
                         let attr =
                             attribution.attribute_event(&ev, &cfg.package, retracer.as_ref());
                         ev.origin = attr.origin;
@@ -366,8 +354,7 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                         let prev_findings = verifier.findings_map().len();
                         verifier.process_event(&ev);
                         let alert_added = verifier.findings_map().len() > prev_findings;
-                        let is_meta_event = ev.category == "HOOK"
-                            || (ev.category == "SESSION" && ev.event == "FLUSH_SUMMARY");
+                        let is_meta_event = ev.category == "HOOK";
                         if !is_meta_event {
                             let key = (
                                 ev.category.clone(),
@@ -419,17 +406,7 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                             if !is_meta_event {
                                 tui_state.record_event(&ev, now, alert_added);
                             }
-                            tui_state.total_received = total_received + total_throttled;
-                            tui_state.total_persisted = total_persisted;
-                            tui_state.total_throttled = total_throttled;
-                            tui_state.total_malformed = total_malformed;
-                            tui_state.sync_verifier_snapshots(
-                                verifier.findings_map(),
-                                verifier.controls_map(),
-                                verifier.dependencies_map(),
-                                verifier.destinations_map(),
-                                &hooks,
-                            );
+                            tui_snapshot_dirty = true;
                         }
                     }
                     Err(_) => {
@@ -455,7 +432,23 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
 
         if let Some(t) = tui.as_mut() {
             let now = Instant::now();
-            if dirty || last_draw.elapsed() >= Duration::from_millis(120) {
+            if (dirty || tui_snapshot_dirty) && last_draw.elapsed() >= Duration::from_millis(120) {
+                tui_state.total_received = total_received + total_throttled;
+                tui_state.total_persisted = total_persisted;
+                tui_state.total_throttled = total_throttled;
+                tui_state.total_malformed = total_malformed;
+                tui_state.sync_verifier_snapshots(
+                    verifier.findings_map(),
+                    verifier.controls_map(),
+                    verifier.dependencies_map(),
+                    verifier.destinations_map(),
+                    &hooks,
+                );
+                tui_state.refresh_eps(now);
+                t.draw(&tui_state, start_inst.elapsed());
+                last_draw = now;
+                tui_snapshot_dirty = false;
+            } else if last_draw.elapsed() >= Duration::from_millis(250) {
                 tui_state.refresh_eps(now);
                 t.draw(&tui_state, start_inst.elapsed());
                 last_draw = now;
@@ -473,29 +466,37 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     }
 
     stop_flag.store(true, Ordering::Relaxed);
-    injection.stop_and_cleanup();
+    drop(rx);
+    let total_dropped = injection.stop_and_cleanup();
     jsonl.flush()?;
 
     // Reconcile throttled JS count inside received total
     let total_events_received_reconciled = total_received + total_throttled;
 
     if !cfg.no_at_rest {
-        if let Ok((ar_findings, at_rest_hits, sandbox_dump)) =
-            crate::at_rest::inspect_sandbox_at_rest(&adb, &serial, root, &cfg.package)
-        {
-            for f in ar_findings {
-                verifier.inject_finding(f);
+        match crate::at_rest::inspect_sandbox_at_rest(&adb, &serial, root, &cfg.package) {
+            Ok((ar_findings, at_rest_hits, sandbox_dump)) => {
+                for f in ar_findings {
+                    verifier.inject_finding(f);
+                }
+                if !at_rest_hits.is_empty() {
+                    if let Err(e) = atomic_write_str(
+                        &session_dir.join("at_rest.json"),
+                        &serde_json::to_string_pretty(&at_rest_hits)?,
+                    ) {
+                        eprintln!("[WARN] Failed writing at_rest.json: {e}");
+                    }
+                }
+                if let Err(e) = atomic_write_str(
+                    &session_dir.join("sandbox_dump.json"),
+                    &serde_json::to_string_pretty(&sandbox_dump)?,
+                ) {
+                    eprintln!("[WARN] Failed writing sandbox_dump.json: {e}");
+                }
             }
-            if !at_rest_hits.is_empty() {
-                let _ = atomic_write_str(
-                    &session_dir.join("at_rest.json"),
-                    &serde_json::to_string_pretty(&at_rest_hits)?,
-                );
+            Err(e) => {
+                eprintln!("[WARN] At-rest sandbox inspection failed: {e}");
             }
-            let _ = atomic_write_str(
-                &session_dir.join("sandbox_dump.json"),
-                &serde_json::to_string_pretty(&sandbox_dump)?,
-            );
         }
     }
 
@@ -584,8 +585,8 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
             &serde_json::to_string_pretty(&sarif)?,
         );
     }
-    let _manifest = generate_manifest(&session_dir, &session_id)?;
     let _ = render_session_deliverables(&session_dir, &ReportOptions::default())?;
+    let _manifest = generate_manifest(&session_dir, &session_id)?;
 
     if cfg.open_report {
         #[cfg(target_os = "windows")]

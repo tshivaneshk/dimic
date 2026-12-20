@@ -302,7 +302,11 @@ pub fn atomic_write_str(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("tmp");
+    let tmp_name = path
+        .file_name()
+        .map(|n| format!("{}.tmp", n.to_string_lossy()))
+        .unwrap_or_else(|| "artifact.tmp".to_string());
+    let tmp = path.with_file_name(tmp_name);
     {
         let mut f = File::create(&tmp)?;
         f.write_all(content.as_bytes())?;
