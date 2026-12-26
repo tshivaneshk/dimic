@@ -63,6 +63,144 @@ pub struct AnalyzeConfig {
     pub cache_dir: PathBuf,
     pub open_report: bool,
     pub no_tui: bool,
+    pub hints_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct IpcProbeResult {
+    pub component_kind: String,
+    pub target: String,
+    pub status: String, // "EXPOSED" | "GUARDED_SECURITY_EXCEPTION" | "NOT_FOUND_OR_ERROR"
+    pub detail: String,
+}
+
+fn is_safe_authority(auth: &str) -> bool {
+    !auth.is_empty()
+        && auth.len() <= 128
+        && auth
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn extract_provider_authorities_from_hints(hints_path: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(hints_path) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(arr) = val.get("exported_providers").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(auth) = item.as_str() {
+                if is_safe_authority(auth) && !out.contains(&auth.to_string()) {
+                    out.push(auth.to_string());
+                }
+            }
+        }
+    }
+    if let Some(arr) = val.get("exported_components").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(auths) = item.get("authorities").and_then(|v| v.as_array()) {
+                for a in auths {
+                    if let Some(auth) = a.as_str() {
+                        if is_safe_authority(auth) && !out.contains(&auth.to_string()) {
+                            out.push(auth.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Runs unprivileged (`shell`, uid=2000, never `su`) `content query` probes against
+/// hinted exported ContentProviders to confirm or refute static findings.
+pub fn run_unprivileged_ipc_probes(
+    adb: &AdbClient,
+    serial: &str,
+    hints_path: &Path,
+    package_name: &str,
+) -> (
+    Vec<IpcProbeResult>,
+    Vec<crate::types::Finding>,
+    Vec<crate::types::PositiveControl>,
+) {
+    let authorities = extract_provider_authorities_from_hints(hints_path);
+    let mut probes = Vec::new();
+    let mut findings = Vec::new();
+    let mut controls = Vec::new();
+    let now = Utc::now();
+
+    for auth in authorities {
+        let uri = format!("content://{auth}/");
+        let output = match adb.run(Some(serial), &["shell", "content", "query", "--uri", &uri]) {
+            Ok(out) => out,
+            Err(e) => e.to_string(),
+        };
+        let lower = output.to_ascii_lowercase();
+        if lower.contains("securityexception") || lower.contains("permission denial") {
+            probes.push(IpcProbeResult {
+                component_kind: "provider".to_string(),
+                target: auth.clone(),
+                status: "GUARDED_SECURITY_EXCEPTION".to_string(),
+                detail: "Unprivileged shell uid=2000 denied access (SecurityException/Permission Denial)".to_string(),
+            });
+            controls.push(crate::types::PositiveControl {
+                rule_id: "DYN-IPC-GUARDED".to_string(),
+                title: format!("ContentProvider '{auth}' rejected unprivileged query"),
+                category: "IPC".to_string(),
+                masvs_ids: vec!["MASVS-PLATFORM-1".to_string()],
+                summary: format!(
+                    "ADB shell query to {uri} returned SecurityException / Permission Denial."
+                ),
+                occurrence_count: 1,
+            });
+        } else if lower.contains("row: 0") && !lower.contains("error while accessing provider") {
+            let excerpt: String = output.chars().take(240).collect();
+            probes.push(IpcProbeResult {
+                component_kind: "provider".to_string(),
+                target: auth.clone(),
+                status: "EXPOSED".to_string(),
+                detail: excerpt.clone(),
+            });
+            findings.push(crate::types::Finding {
+                finding_id: format!("DYN-IPC-{auth}"),
+                rule_id: "DYN-IPC-PROVIDER-EXPOSED".to_string(),
+                title: format!("Exported ContentProvider '{auth}' returned data to unprivileged caller"),
+                category: "IPC".to_string(),
+                severity: crate::types::Severity::High,
+                status: "CONFIRMED".to_string(),
+                origin: EventOrigin::App,
+                origin_detail: Some(auth.clone()),
+                description: format!("An unprivileged shell query (`content query --uri {uri}`) succeeded and returned rows for {package_name}."),
+                proof: excerpt,
+                impact: "Any installed app can read data exposed by this ContentProvider without holding a guarding permission.".to_string(),
+                remediation: "Set android:exported=\"false\" or protect the provider with signature-level readPermission/writePermission.".to_string(),
+                cwe_ids: vec!["CWE-926".to_string()],
+                masvs_ids: vec!["MASVS-PLATFORM-1".to_string()],
+                cvss_vector: None,
+                cvss_score: Some(7.5),
+                evidence_event_ids: Vec::new(),
+                evidence_summary: format!("Unprivileged content query succeeded on {uri}"),
+                stack_frames: Vec::new(),
+                dedupe_key: format!("DYN-IPC-PROVIDER-EXPOSED:{auth}"),
+                occurrence_count: 1,
+                first_seen: now,
+                last_seen: now,
+            });
+        } else {
+            let excerpt: String = output.chars().take(200).collect();
+            probes.push(IpcProbeResult {
+                component_kind: "provider".to_string(),
+                target: auth,
+                status: "NOT_FOUND_OR_ERROR".to_string(),
+                detail: excerpt,
+            });
+        }
+    }
+    (probes, findings, controls)
 }
 
 pub struct AnalyzeResult {
@@ -577,6 +715,25 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
 
     // Reconcile throttled JS count inside received total
     let total_events_received_reconciled = total_received + total_throttled;
+
+    if let Some(ref hints_path) = cfg.hints_path {
+        let (ipc_probes, ipc_findings, ipc_controls) =
+            run_unprivileged_ipc_probes(&adb, &serial, hints_path, &cfg.package);
+        if !ipc_probes.is_empty() {
+            if let Err(e) = atomic_write_str(
+                &session_dir.join("ipc_probes.json"),
+                &serde_json::to_string_pretty(&ipc_probes)?,
+            ) {
+                eprintln!("[WARN] Failed writing ipc_probes.json: {e}");
+            }
+        }
+        for f in ipc_findings {
+            verifier.inject_finding(f);
+        }
+        for c in ipc_controls {
+            verifier.inject_positive_control(c);
+        }
+    }
 
     if !cfg.no_at_rest {
         let data_dir_hint = verifier.app_profile().and_then(|p| p.data_dir.as_deref());

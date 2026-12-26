@@ -21,8 +21,11 @@ use std::path::PathBuf;
     about = "Minimal, runtime-verified Android dynamic security analyzer"
 )]
 struct Cli {
+    /// Print version and protocol capability JSON and exit
+    #[arg(long)]
+    version_json: bool,
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -68,6 +71,9 @@ struct AnalyzeArgs {
     /// Disable the live terminal console monitor and use plain log output
     #[arg(long)]
     no_tui: bool,
+    /// Optional hints JSON from Starcy/Combined enabling automated unprivileged IPC probes
+    #[arg(long)]
+    hints: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -137,6 +143,9 @@ enum Commands {
         serial: Option<String>,
         #[arg(long, default_value = "databases")]
         cache_dir: PathBuf,
+        /// Emit machine-readable JSON capability report
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -158,6 +167,13 @@ enum VulnintelAction {
 
 fn main() {
     let cli = Cli::parse();
+    if cli.version_json {
+        println!(
+            "{{\"name\":\"android-dynamic-analyzer\",\"version\":\"{}\",\"protocol_version\":1}}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
     if let Err(e) = dispatch(cli) {
         eprintln!("[ERROR] {e}");
         std::process::exit(1);
@@ -165,7 +181,11 @@ fn main() {
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
-    match cli.command {
+    let Some(command) = cli.command else {
+        eprintln!("[ERROR] a subcommand is required (try --help)");
+        std::process::exit(2);
+    };
+    match command {
         Commands::Analyze(args) => {
             let a = *args;
             let res = run_analyze(AnalyzeConfig {
@@ -188,6 +208,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 cache_dir: a.cache_dir,
                 open_report: a.open_report,
                 no_tui: a.no_tui,
+                hints_path: a.hints,
             })?;
             println!(
                 "Session {} finished ({}) | Events: {} recv, {} persisted, {} throttled | Proven Findings: {} | Positive Controls: {} | Deps: {} | Live CVEs: {}",
@@ -339,11 +360,89 @@ fn dispatch(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Commands::Doctor { serial, cache_dir } => {
+        Commands::Doctor {
+            serial,
+            cache_dir,
+            json,
+        } => {
             let adb = AdbClient::default();
-            let ver = adb.run(None, &["version"])?;
-            println!("[OK] adb: {}", ver.lines().next().unwrap_or("ok").trim());
+            let (adb_ok, adb_version) = match adb.run(None, &["version"]) {
+                Ok(v) => (true, v.lines().next().unwrap_or("ok").trim().to_string()),
+                Err(e) => (false, e.to_string()),
+            };
             let devs = adb.list_devices().unwrap_or_default();
+            let frida_ver = resolve_frida_version(None);
+            let (osv_ok, kev_ok) =
+                LiveVulnIntel::new(cache_dir.join("intel_cache.json"), false).probe_connectivity();
+
+            if json {
+                let device_json = if devs.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    let target = serial.unwrap_or_else(|| devs[0].0.clone());
+                    match adb.negotiate_root(&target) {
+                        Ok(rm) => {
+                            let info = adb.device_info(&target, rm, "auto");
+                            serde_json::json!({
+                                "serial": info.serial,
+                                "model": info.model,
+                                "abi": info.abi,
+                                "android_release": info.android_release,
+                                "sdk_int": info.sdk_int,
+                                "root_ok": true,
+                                "root_mode": info.root_mode,
+                                "error": serde_json::Value::Null
+                            })
+                        }
+                        Err(e) => {
+                            let abi = adb
+                                .run(Some(&target), &["shell", "getprop", "ro.product.cpu.abi"])
+                                .unwrap_or_default();
+                            let rel = adb
+                                .run(
+                                    Some(&target),
+                                    &["shell", "getprop", "ro.build.version.release"],
+                                )
+                                .unwrap_or_default();
+                            let sdk: u32 = adb
+                                .run(Some(&target), &["shell", "getprop", "ro.build.version.sdk"])
+                                .unwrap_or_default()
+                                .trim()
+                                .parse()
+                                .unwrap_or(0);
+                            serde_json::json!({
+                                "serial": target,
+                                "model": devs.iter().find(|(s, _)| s == &target).map(|(_, m)| m.as_str()).unwrap_or("Android"),
+                                "abi": abi.trim(),
+                                "android_release": rel.trim(),
+                                "sdk_int": sdk,
+                                "root_ok": false,
+                                "root_mode": "none",
+                                "error": e.to_string()
+                            })
+                        }
+                    }
+                };
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "tool_version": env!("CARGO_PKG_VERSION"),
+                        "adb_ok": adb_ok,
+                        "adb_version": adb_version,
+                        "device": device_json,
+                        "frida_version": frida_ver,
+                        "osv_reachable": osv_ok,
+                        "kev_reachable": kev_ok
+                    })
+                );
+                return Ok(());
+            }
+
+            if adb_ok {
+                println!("[OK] adb: {adb_version}");
+            } else {
+                println!("[FAIL] adb: {adb_version}");
+            }
             if devs.is_empty() {
                 println!("[WARN] No online Android devices.");
             } else {
@@ -364,10 +463,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                     Err(e) => println!("[FAIL] {e}"),
                 }
             }
-            let frida_ver = resolve_frida_version(None);
             println!("[OK] Resolved target Frida agent version: {frida_ver}");
-            let (osv_ok, kev_ok) =
-                LiveVulnIntel::new(cache_dir.join("intel_cache.json"), false).probe_connectivity();
             println!(
                 "[{}] OSV.dev live API reachable: {osv_ok} | CISA KEV reachable: {kev_ok}",
                 if osv_ok && kev_ok { "OK" } else { "WARN" }

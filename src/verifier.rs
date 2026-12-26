@@ -213,6 +213,10 @@ impl Verifier {
         self.findings.entry(f.dedupe_key.clone()).or_insert(f);
     }
 
+    pub fn inject_positive_control(&mut self, c: PositiveControl) {
+        self.controls.entry(c.rule_id.clone()).or_insert(c);
+    }
+
     fn inspect_dependency_signals(&mut self, ev: &RuntimeEvent) {
         if ev.category == "DISCOVERY" && ev.event == "DEPENDENCY" {
             let Some(name) = field_str(ev, "name") else {
