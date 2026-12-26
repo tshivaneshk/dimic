@@ -11,17 +11,45 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 
-const EMBEDDED_JAVA_BRIDGE_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/java.js.gz"));
 const EMBEDDED_OBSERVE_JS_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/observe.js.gz"));
 const FALLBACK_FRIDA_VERSION: &str = "17.27.4";
 const MAX_EVENT_LINE_BYTES: usize = 1024 * 1024;
 const MAX_DECOMPRESSED_INJECT_BYTES: u64 = 250 * 1024 * 1024;
 
+/// Pinned official GitHub release SHA-256 digests for `frida-inject-<version>-android-<arch>.xz`.
+fn pinned_frida_inject_xz_sha256(version: &str, arch: &str) -> Option<&'static str> {
+    match (version, arch) {
+        ("17.27.4", "arm") => {
+            Some("d554e94518ff208c070de923f8c0d6c60f838ec5c9f10b0eed85593f4accc3f3")
+        }
+        ("17.27.4", "arm64") => {
+            Some("2eab2e85e5634398e71e2d9c8d80228a96f638115e5f8ed83e6a77ec2b8379ad")
+        }
+        ("17.27.4", "x86") => {
+            Some("bad70e3575addb91b23188a381ff8c5cfc16e5351c5892e1ab54854588709404")
+        }
+        ("17.27.4", "x86_64") => {
+            Some("8ec9a766436d8f0140d7c4d74114274fce4c43aa99b679bfb1a9d84cf1a909f6")
+        }
+        _ => None,
+    }
+}
+
+/// Pinned decompressed ELF SHA-256 digests for `frida-inject-<version>-android-<arch>`.
+fn pinned_frida_inject_elf_sha256(version: &str, arch: &str) -> Option<&'static str> {
+    match (version, arch) {
+        ("17.27.4", "x86_64") => {
+            Some("2391704c03508d82704afa0a1cd874baf3b08bc98dd7448034af3c11c7f564fa")
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum StreamMsg {
     EventJson(String),
     LogLine(String),
-    ProcessExited,
+    ProcessExited { pid: u32 },
 }
 
 #[derive(Deserialize)]
@@ -30,16 +58,23 @@ struct GhRelease {
 }
 
 pub fn build_agent_script(session_id: &str, lab_unpin: bool, stack_traces: bool) -> Result<String> {
-    let java_src = decompress_gz_to_string(EMBEDDED_JAVA_BRIDGE_GZ)?;
     let observe_src = decompress_gz_to_string(EMBEDDED_OBSERVE_JS_GZ)?;
+    // New observe.js bundles frida-java-bridge internally and consumes these config keys.
     let cfg = serde_json::json!({
         "sessionId": session_id,
-        "labUnpin": lab_unpin,
-        "stackTraces": stack_traces,
         "outputMode": "jsonl",
+        "activeProbes": true,
+        "nativeHooks": true,
+        "hookLibcWrite": true,
+        "logAll": false,
+        "maxStackDepth": if stack_traces { 24 } else { 0 },
+        "dedupeFirstN": 5,
+        "dedupeCooldownMs": 3000,
+        "flushIntervalMs": 5000,
+        "labUnpin": lab_unpin,
     });
     Ok(format!(
-        "if (typeof globalThis.Java === 'undefined') {{\n{java_src}\nif (typeof bridge !== 'undefined') {{ globalThis.Java = bridge; }}\n}}\nglobalThis.__ADA_CONFIG__ = {cfg};\n{observe_src}\n"
+        "globalThis.__ADA_CONFIG__ = {cfg};\n{observe_src}\n"
     ))
 }
 
@@ -122,10 +157,50 @@ pub fn ensure_frida_inject_on_device(
     fs::create_dir_all(cache_dir)?;
     let bin_name = format!("frida-inject-{frida_version}-android-{arch}");
     let local_bin = cache_dir.join(&bin_name);
+    let sidecar_sha = cache_dir.join(format!("{bin_name}.sha256"));
+    let pinned_xz = pinned_frida_inject_xz_sha256(frida_version, arch);
+    let pinned_elf = pinned_frida_inject_elf_sha256(frida_version, arch);
+
+    if pinned_xz.is_none() && pinned_elf.is_none() {
+        return Err(AnalyzerError::Integrity(format!(
+            "refusing unpinned frida-inject version '{frida_version}' for arch '{arch}' (pinned: {FALLBACK_FRIDA_VERSION})"
+        )));
+    }
+
     if !local_bin.exists() {
-        download_and_extract_frida_inject(frida_version, arch, &local_bin)?;
+        download_and_extract_frida_inject(frida_version, arch, &local_bin, pinned_xz, pinned_elf)?;
     }
     let expected_sha = crate::storage::sha256_file(&local_bin)?;
+    if let Some(pinned) = pinned_elf {
+        if expected_sha != pinned {
+            return Err(AnalyzerError::Integrity(format!(
+                "cached frida-inject ELF SHA-256 mismatch for {bin_name}: expected {pinned}, got {expected_sha}"
+            )));
+        }
+    } else if sidecar_sha.is_file() {
+        let recorded = fs::read_to_string(&sidecar_sha)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if recorded.len() == 64 && recorded != expected_sha {
+            return Err(AnalyzerError::Integrity(format!(
+                "cached frida-inject SHA-256 mismatch against verified sidecar for {bin_name}: expected {recorded}, got {expected_sha}"
+            )));
+        }
+    } else {
+        // Record sidecar only after verifying ELF magic when no embedded ELF digest exists yet.
+        let mut header = [0u8; 4];
+        let ok_elf = File::open(&local_bin)
+            .and_then(|mut f| f.read_exact(&mut header))
+            .is_ok()
+            && header == *b"\x7fELF";
+        if !ok_elf {
+            return Err(AnalyzerError::Integrity(format!(
+                "cached frida-inject {bin_name} is not a valid ELF executable"
+            )));
+        }
+        let _ = fs::write(&sidecar_sha, format!("{expected_sha}\n"));
+    }
 
     let remote_path = format!("/data/local/tmp/ada-inject-{frida_version}-{arch}");
     let remote_q = sh_quote(&remote_path);
@@ -145,7 +220,20 @@ pub fn ensure_frida_inject_on_device(
     Ok(remote_path)
 }
 
-fn download_and_extract_frida_inject(version: &str, arch: &str, dst: &Path) -> Result<()> {
+fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex::encode(h.finalize())
+}
+
+fn download_and_extract_frida_inject(
+    version: &str,
+    arch: &str,
+    dst: &Path,
+    expected_xz_sha256: Option<&str>,
+    expected_elf_sha256: Option<&str>,
+) -> Result<()> {
     let url = format!(
         "https://github.com/frida/frida/releases/download/{version}/frida-inject-{version}-android-{arch}.xz"
     );
@@ -161,6 +249,15 @@ fn download_and_extract_frida_inject(version: &str, arch: &str, dst: &Path) -> R
         .into_reader()
         .take(80 * 1024 * 1024)
         .read_to_end(&mut xz_bytes)?;
+
+    if let Some(exp_xz) = expected_xz_sha256 {
+        let actual_xz = sha256_bytes_hex(&xz_bytes);
+        if actual_xz != exp_xz {
+            return Err(AnalyzerError::Integrity(format!(
+                "downloaded frida-inject archive SHA-256 mismatch for {arch}: expected {exp_xz}, got {actual_xz}"
+            )));
+        }
+    }
 
     let mut cursor = Cursor::new(&xz_bytes);
     let mut raw_elf = Vec::new();
@@ -196,6 +293,14 @@ fn download_and_extract_frida_inject(version: &str, arch: &str, dst: &Path) -> R
             "downloaded frida-inject asset for {arch} is not a valid ELF executable"
         )));
     }
+    let elf_sha = sha256_bytes_hex(&raw_elf);
+    if let Some(exp_elf) = expected_elf_sha256 {
+        if elf_sha != exp_elf {
+            return Err(AnalyzerError::Integrity(format!(
+                "decompressed frida-inject ELF SHA-256 mismatch for {arch}: expected {exp_elf}, got {elf_sha}"
+            )));
+        }
+    }
 
     let tmp = dst.with_extension("tmp");
     let write_res = (|| -> Result<()> {
@@ -203,6 +308,13 @@ fn download_and_extract_frida_inject(version: &str, arch: &str, dst: &Path) -> R
         f.write_all(&raw_elf)?;
         f.sync_all()?;
         fs::rename(&tmp, dst)?;
+        let sidecar = dst.with_file_name(format!(
+            "{}.sha256",
+            dst.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("frida-inject")
+        ));
+        let _ = fs::write(sidecar, format!("{elf_sha}\n"));
         Ok(())
     })();
     if let Err(e) = write_res {
@@ -210,8 +322,9 @@ fn download_and_extract_frida_inject(version: &str, arch: &str, dst: &Path) -> R
         return Err(e);
     }
     eprintln!(
-        "[OK] Cached frida-inject ({} bytes) -> {}",
+        "[OK] Cached verified frida-inject ({} bytes, sha256={}) -> {}",
         raw_elf.len(),
+        elf_sha,
         dst.display()
     );
     Ok(())
@@ -224,8 +337,10 @@ pub struct ActiveInjection {
     remote_script: String,
     remote_inject: String,
     stop: Arc<AtomicBool>,
+    exited: Arc<AtomicBool>,
     cleaned: bool,
-    dropped: Arc<AtomicU64>,
+    dropped_events: Arc<AtomicU64>,
+    dropped_logs: Arc<AtomicU64>,
     reader_thread: Option<std::thread::JoinHandle<()>>,
     stderr_thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -242,9 +357,61 @@ impl ActiveInjection {
         script_source: &str,
         tx: SyncSender<StreamMsg>,
     ) -> Result<Self> {
-        let local_script = std::env::temp_dir().join(format!("ada-agent-{session_id}.js"));
+        let inner_cmd = format!("{} -p {pid} -s", sh_quote(&remote_inject),);
+        Self::start_with_mode(
+            adb,
+            serial,
+            root,
+            remote_inject,
+            pid,
+            session_id,
+            script_source,
+            tx,
+            Some(inner_cmd),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_spawn(
+        adb: AdbClient,
+        serial: String,
+        root: RootMode,
+        remote_inject: String,
+        package: &str,
+        session_id: &str,
+        script_source: &str,
+        tx: SyncSender<StreamMsg>,
+    ) -> Result<Self> {
+        crate::adb::validate_package(package)?;
+        let inner_cmd = format!("{} -f {} -s", sh_quote(&remote_inject), sh_quote(package),);
+        Self::start_with_mode(
+            adb,
+            serial,
+            root,
+            remote_inject,
+            0,
+            session_id,
+            script_source,
+            tx,
+            Some(inner_cmd),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_with_mode(
+        adb: AdbClient,
+        serial: String,
+        root: RootMode,
+        remote_inject: String,
+        pid: u32,
+        session_id: &str,
+        script_source: &str,
+        tx: SyncSender<StreamMsg>,
+        cmd_prefix: Option<String>,
+    ) -> Result<Self> {
+        let local_script = std::env::temp_dir().join(format!("ada-agent-{session_id}-{pid}.js"));
         fs::write(&local_script, script_source.as_bytes())?;
-        let remote_script = format!("/data/local/tmp/ada-agent-{session_id}.js");
+        let remote_script = format!("/data/local/tmp/ada-agent-{session_id}-{pid}.js");
         let local_str = local_script.to_string_lossy().to_string();
         let push_res = adb.run(Some(&serial), &["push", &local_str, &remote_script]);
         let _ = fs::remove_file(&local_script);
@@ -255,24 +422,47 @@ impl ActiveInjection {
             &format!("chmod 600 {}", sh_quote(&remote_script)),
         );
 
-        let inner_cmd = format!(
-            "{} -p {pid} -s {}",
-            sh_quote(&remote_inject),
-            sh_quote(&remote_script)
-        );
+        let prefix =
+            cmd_prefix.unwrap_or_else(|| format!("{} -p {pid} -s", sh_quote(&remote_inject)));
+        let inner_cmd = format!("{prefix} {}", sh_quote(&remote_script));
         let shell_cmd = root.wrap(&inner_cmd);
 
-        let mut child = adb.spawn_shell(&serial, &shell_cmd)?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| AnalyzerError::Adb("missing stdout from frida-inject child".into()))?;
+        let mut child = match adb.spawn_shell(&serial, &shell_cmd) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = adb.run_root(
+                    &serial,
+                    root,
+                    &format!("rm -f {}", sh_quote(&remote_script)),
+                );
+                return Err(e);
+            }
+        };
+        let stdout = match child.stdout.take() {
+            Some(s) => s,
+            None => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = adb.run_root(
+                    &serial,
+                    root,
+                    &format!("rm -f {}", sh_quote(&remote_script)),
+                );
+                return Err(AnalyzerError::Adb(
+                    "missing stdout from frida-inject child".into(),
+                ));
+            }
+        };
         let stderr = child.stderr.take();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop);
-        let dropped = Arc::new(AtomicU64::new(0));
-        let dropped_err = Arc::clone(&dropped);
-        let dropped_out = Arc::clone(&dropped);
+        let exited = Arc::new(AtomicBool::new(false));
+        let exited_clone = Arc::clone(&exited);
+        let dropped_events = Arc::new(AtomicU64::new(0));
+        let dropped_logs = Arc::new(AtomicU64::new(0));
+        let dropped_err = Arc::clone(&dropped_logs);
+        let dropped_out_ev = Arc::clone(&dropped_events);
+        let dropped_out_log = Arc::clone(&dropped_logs);
         let tx_err = tx.clone();
 
         let stderr_thread = stderr.map(|err_pipe| {
@@ -310,17 +500,23 @@ impl ActiveInjection {
                         .try_send(StreamMsg::EventJson(json_part.to_string()))
                         .is_err()
                     {
-                        dropped_out.fetch_add(1, Ordering::Relaxed);
+                        dropped_out_ev.fetch_add(1, Ordering::Relaxed);
                     }
                 } else if !line.trim().is_empty()
                     && tx.try_send(StreamMsg::LogLine(line.to_string())).is_err()
                 {
-                    dropped_out.fetch_add(1, Ordering::Relaxed);
+                    dropped_out_log.fetch_add(1, Ordering::Relaxed);
                 }
             }
             let _ = child.kill();
             let _ = child.wait();
-            let _ = tx.try_send(StreamMsg::ProcessExited);
+            exited_clone.store(true, Ordering::Relaxed);
+            // Retry briefly so ProcessExited is not silently lost on a full channel.
+            let msg = StreamMsg::ProcessExited { pid };
+            if tx.try_send(msg.clone()).is_err() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let _ = tx.try_send(msg);
+            }
         });
 
         Ok(Self {
@@ -330,15 +526,25 @@ impl ActiveInjection {
             remote_script,
             remote_inject,
             stop,
+            exited,
             cleaned: false,
-            dropped,
+            dropped_events,
+            dropped_logs,
             reader_thread: Some(reader_thread),
             stderr_thread,
         })
     }
 
+    pub fn has_exited(&self) -> bool {
+        self.exited.load(Ordering::Relaxed)
+    }
+
     pub fn dropped_count(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
+        self.dropped_events.load(Ordering::Relaxed)
+    }
+
+    pub fn dropped_logs_count(&self) -> u64 {
+        self.dropped_logs.load(Ordering::Relaxed)
     }
 
     fn cleanup_inner(&mut self) {
@@ -352,11 +558,17 @@ impl ActiveInjection {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("ada-inject");
-        let pattern_q = sh_quote(&format!("{bin_base}.*{}", self.remote_script));
+        // Use bracket trick `[a]da-inject` so pkill -f never matches its own `sh -c` parent.
+        let bracketed = if let Some(first) = bin_base.chars().next() {
+            format!("[{first}]{}", &bin_base[first.len_utf8()..])
+        } else {
+            "[a]da-inject".to_string()
+        };
+        let pattern_q = sh_quote(&format!("{bracketed}.*{}", self.remote_script));
         let _ = self.adb.run_root(
             &self.serial,
             self.root,
-            &format!("pkill -f {pattern_q} 2>/dev/null || true; rm -f {script_q}"),
+            &format!("rm -f {script_q}; pkill -f {pattern_q} 2>/dev/null || true"),
         );
         if let Some(h) = self.reader_thread.take() {
             let _ = h.join();
@@ -368,7 +580,7 @@ impl ActiveInjection {
 
     pub fn stop_and_cleanup(mut self) -> u64 {
         self.cleanup_inner();
-        self.dropped.load(Ordering::Relaxed)
+        self.dropped_events.load(Ordering::Relaxed)
     }
 }
 
@@ -431,5 +643,20 @@ mod tests {
         let n2 = read_line_capped(&mut reader, &mut buf, 64).unwrap();
         assert_eq!(n2, 5);
         assert_eq!(&buf, b"next\n");
+    }
+
+    #[test]
+    fn build_agent_script_uses_observe_config_without_double_bridge() {
+        let script = build_agent_script("sess-test-1", false, true).unwrap();
+        assert!(script.starts_with("globalThis.__ADA_CONFIG__ = {"));
+        assert!(script.contains("\"sessionId\":\"sess-test-1\""));
+        assert!(script.contains("\"outputMode\":\"jsonl\""));
+        assert!(script.contains("\"maxStackDepth\":24"));
+        assert!(script.contains("\"activeProbes\":true"));
+        assert!(script.contains("\"nativeHooks\":true"));
+        assert!(!script.contains("if (typeof globalThis.Java === 'undefined')"));
+
+        let no_stack = build_agent_script("sess-test-2", false, false).unwrap();
+        assert!(no_stack.contains("\"maxStackDepth\":0"));
     }
 }

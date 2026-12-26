@@ -5,7 +5,6 @@ use std::io::Write;
 use std::path::Path;
 
 fn main() {
-    println!("cargo:rerun-if-changed=instrumentation/bridges/java.js");
     println!("cargo:rerun-if-changed=observe.js");
     println!("cargo:rerun-if-changed=data/sdk_signatures.yaml");
     println!("cargo:rerun-if-changed=data/taxonomy_enrichment.json");
@@ -14,10 +13,6 @@ fn main() {
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR set by cargo");
     let out_path = Path::new(&out_dir);
 
-    compress_asset(
-        Path::new("instrumentation/bridges/java.js"),
-        &out_path.join("java.js.gz"),
-    );
     compress_asset(Path::new("observe.js"), &out_path.join("observe.js.gz"));
 }
 

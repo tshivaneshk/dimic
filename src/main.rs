@@ -50,6 +50,9 @@ struct AnalyzeArgs {
     ignore_debuggable: bool,
     #[arg(long)]
     lab_unpin: bool,
+    /// Disable capturing Java stack traces (sets maxStackDepth=0 in agent)
+    #[arg(long)]
+    no_stack: bool,
     #[arg(long)]
     offline: bool,
     #[arg(long)]
@@ -84,6 +87,9 @@ enum Commands {
         rules_url: Option<String>,
         #[arg(long)]
         signatures_url: Option<String>,
+        /// Allow fetching remote feeds without a pinned SHA-256 signature
+        #[arg(long)]
+        allow_unverified_feeds: bool,
     },
     /// Verify SHA-256 manifest integrity for a completed session
     Verify {
@@ -106,6 +112,8 @@ enum Commands {
         cache_dir: PathBuf,
         #[arg(long)]
         sync_rules: bool,
+        #[arg(long)]
+        allow_unverified_feeds: bool,
         #[arg(long)]
         offline: bool,
     },
@@ -172,6 +180,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 no_at_rest: a.no_at_rest,
                 ignore_debuggable: a.ignore_debuggable,
                 lab_unpin: a.lab_unpin,
+                no_stack: a.no_stack,
                 offline: a.offline,
                 frida_version: a.frida_version,
                 mapping_path: a.mapping,
@@ -241,6 +250,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             cache_dir,
             rules_url,
             signatures_url,
+            allow_unverified_feeds,
         } => {
             let mut endpoints = FeedEndpoints::from_env();
             if let Some(u) = rules_url {
@@ -250,6 +260,7 @@ fn dispatch(cli: Cli) -> Result<()> {
                 endpoints.signatures_url = u;
             }
             let sync = RuleFeedManager::new(cache_dir, false)
+                .with_allow_unverified_feeds(allow_unverified_feeds)
                 .with_endpoints(endpoints)
                 .ensure_loaded_and_synced(true)?;
             println!(
@@ -282,9 +293,11 @@ fn dispatch(cli: Cli) -> Result<()> {
             unsafe_include_secrets,
             cache_dir,
             sync_rules,
+            allow_unverified_feeds,
             offline,
         } => {
             if let Ok(sync) = RuleFeedManager::new(cache_dir, offline || !sync_rules)
+                .with_allow_unverified_feeds(allow_unverified_feeds)
                 .ensure_loaded_and_synced(sync_rules)
             {
                 for w in sync.warnings {

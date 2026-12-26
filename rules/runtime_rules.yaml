@@ -31,6 +31,28 @@ catalogue:
     description: SSLContext.init was invoked with custom TrustManagers whose validation behavior could not be proven safe dynamically.
     remediation: Inspect the custom TrustManager implementation or test with a proxy self-signed MITM cert.
     security_severity: "5.3"
+  - id: ADA-NET-005
+    title: Cleartext HTTP Port 80 Socket Connection
+    category: NETWORK
+    masvs_id: MASVS-NETWORK-1
+    mastg_id: MASTG-TEST-0019
+    cwe: CWE-319
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0019/
+    description: Outbound TCP socket opened directly to cleartext port 80.
+    remediation: Migrate endpoint to TLS/HTTPS on port 443.
+    security_severity: "6.5"
+
+  - id: ADA-PRIV-002
+    title: Sensitive Secret Written to System Clipboard
+    category: PRIVACY
+    masvs_id: MASVS-STORAGE-2
+    mastg_id: MASTG-TEST-0009
+    cwe: CWE-200
+    help_uri: https://mas.owasp.org/MASTG/tests/android/MASVS-STORAGE/MASTG-TEST-0009/
+    description: Sensitive credential or token copied to the global Android clipboard.
+    remediation: Avoid copying secrets to the clipboard or mark ClipData sensitive with short TTL.
+    security_severity: "5.5"
+
   - id: ADA-NET-001
     title: Cleartext HTTP Traffic Observed
     category: NETWORK
@@ -479,6 +501,21 @@ runtime_rules:
     remediation: "Migrate to AES/GCM/NoPadding with random 96-bit IVs."
     evidence_summary_template: "transformation={transformation|ECB/Legacy}"
 
+  - id: ADA-CRYPTO-002
+    title: IV Reused Under Same Key in ENCRYPT_MODE
+    category: CRYPTO
+    cvss_vector: CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N
+    cwe_ids: [CWE-329]
+    masvs_ids: [MASVS-CRYPTO-1]
+    match_category: CRYPTO
+    match_events: [IV_REUSE_PROVEN]
+    origins: [APP]
+    dedupe_key_template: "iv-reuse:{keyFingerprint|nokey}:{ivFingerprint|noiv}"
+    proof_template: "Same key and IV encrypted two different plaintexts with '{transformation|AES}'."
+    impact: "Compromises CBC/GCM semantic security and enables authentication tag forgery in GCM."
+    remediation: "Generate a unique random IV per Cipher.init(ENCRYPT_MODE) call."
+    evidence_summary_template: "transformation={transformation|AES} key={keyFingerprint|nokey} iv={ivFingerprint|noiv}"
+
   - id: ADA-CRYPTO-003
     title: Hardcoded Low-Entropy Key Material Passed to SecretKeySpec
     category: CRYPTO
@@ -486,7 +523,7 @@ runtime_rules:
     cwe_ids: [CWE-321]
     masvs_ids: [MASVS-CRYPTO-1, MASVS-CRYPTO-2]
     match_category: CRYPTO
-    match_events: [HARDCODED_KEY_PROVEN]
+    match_events: [HARDCODED_KEY_PROVEN, CONSTANT_BYTE_KEY_PROVEN]
     origins: [APP]
     dedupe_key_template: "hardkey:{algorithm|AES}:{keyFingerprint|unknown}"
     proof_template: "SecretKeySpec received a printable-ASCII or single-byte-repeated buffer directly from app code."
@@ -558,7 +595,7 @@ runtime_rules:
     cwe_ids: [CWE-78]
     masvs_ids: [MASVS-CODE-4]
     match_category: PROCESS
-    match_events: [UNSAFE_EXEC_PROVEN]
+    match_events: [UNSAFE_EXEC_PROVEN, WRITABLE_BINARY_EXEC_PROVEN]
     origins: [APP]
     dedupe_key_template: "exec:{command|sh -c}"
     proof_template: "First-party app code spawned an interactive shell (sh -c) or binary from writable storage."
@@ -599,7 +636,7 @@ runtime_rules:
     remediation: "Use Context.MODE_PRIVATE (0) or EncryptedFile."
     evidence_summary_template: "name={name|<file>} mode={mode|0}"
 
-  - id: ADA-NET-001
+  - id: ADA-NET-005
     title: Cleartext HTTP Port 80 Socket Connection
     category: NETWORK
     cvss_vector: CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N
@@ -653,7 +690,7 @@ runtime_rules:
     remediation: "Require RSA >= 2048 bits, EC >= 256 bits, and AES >= 128 bits."
     evidence_summary_template: "algorithm={algorithm|unknown} keySize={keySize|0}"
 
-  - id: ADA-PRIV-001
+  - id: ADA-PRIV-002
     title: Sensitive Secret Written to System Clipboard
     category: PRIVACY
     cvss_vector: CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N

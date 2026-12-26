@@ -17,15 +17,17 @@
       "type": "string",
       "enum": [
         "SESSION", "HOOK", "FILE", "PREFS", "DATASTORE", "DATABASE",
-        "CRYPTO", "NETWORK", "TLS", "WEBVIEW", "AUTH", "LOCATION",
-        "SENSOR", "CLIPBOARD", "PACKAGE_ENUM", "PERMISSION", "COMPONENT",
-        "IPC", "WORKMANAGER", "PROCESS", "LIBLOAD", "LIFECYCLE",
-        "DISCOVERY", "APP_CLASS", "RESILIENCE", "DEDUP"
+        "STORAGE", "CRYPTO", "NETWORK", "TLS", "WEBVIEW", "AUTH",
+        "LOCATION", "SENSOR", "CLIPBOARD", "PRIVACY", "PACKAGE_ENUM",
+        "PERMISSION", "COMPONENT", "IPC", "WORKMANAGER", "PERSISTENCE",
+        "PROCESS", "LIBLOAD", "LIFECYCLE", "UI", "DISCOVERY",
+        "APP_CLASS", "RESILIENCE", "DEDUP", "AT_REST"
       ]
     },
     "event": { "type": "string", "minLength": 1, "maxLength": 128 },
     "fields": { "type": "object", "additionalProperties": true },
     "stack": { "type": ["string", "null"] },
+    "stack_truncated": { "type": "boolean" },
     "operation_id": { "type": ["string", "null"] },
     "correlation_id": { "type": ["string", "null"] },
     "synthetic_marker": { "type": ["string", "null"] },

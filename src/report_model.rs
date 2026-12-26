@@ -5,14 +5,12 @@ use crate::types::{
     SessionSummary, Severity, TelemetrySummaryRow,
 };
 use chrono::Utc;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::sync::OnceLock;
 
 pub const REPORT_SCHEMA_VERSION: &str = "2.0.0";
 
@@ -519,17 +517,46 @@ pub fn ingest_session_dir(session_dir: &Path) -> Result<IngestedSession> {
                 match serde_json::from_str::<RuntimeEvent>(&line) {
                     Ok(ev) => {
                         if ev.category == "SESSION" && ev.event == "FLUSH_SUMMARY" {
-                            if let Some(obj) = ev
-                                .fields
-                                .get("throttled_counts")
-                                .and_then(|v| v.as_object())
-                            {
+                            if let Some(val) = ev.fields.get("throttled_counts") {
                                 let mut snap: BTreeMap<String, u64> = BTreeMap::new();
-                                for (k, val) in obj {
-                                    if let Some(n) = val.as_u64() {
-                                        let cat =
-                                            k.split(':').next().unwrap_or("OTHER").to_string();
-                                        *snap.entry(cat).or_insert(0) += n;
+                                if let Some(obj) = val.as_object() {
+                                    for (k, v) in obj {
+                                        if let Some(n) = v.as_u64() {
+                                            let cat =
+                                                k.split(':').next().unwrap_or("OTHER").to_string();
+                                            *snap.entry(cat).or_insert(0) += n;
+                                        }
+                                    }
+                                } else if let Some(arr) = val.as_array() {
+                                    for item in arr {
+                                        if let Some(obj) = item.as_object() {
+                                            if let (Some(k), Some(n)) = (
+                                                obj.get("key")
+                                                    .or_else(|| obj.get("category"))
+                                                    .and_then(|x| x.as_str()),
+                                                obj.get("count").and_then(|x| x.as_u64()),
+                                            ) {
+                                                let cat = k
+                                                    .split(':')
+                                                    .next()
+                                                    .unwrap_or("OTHER")
+                                                    .to_string();
+                                                *snap.entry(cat).or_insert(0) += n;
+                                            }
+                                        } else if let Some(pair) = item.as_array() {
+                                            if pair.len() == 2 {
+                                                if let (Some(k), Some(n)) =
+                                                    (pair[0].as_str(), pair[1].as_u64())
+                                                {
+                                                    let cat = k
+                                                        .split(':')
+                                                        .next()
+                                                        .unwrap_or("OTHER")
+                                                        .to_string();
+                                                    *snap.entry(cat).or_insert(0) += n;
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 throttled_by_category = snap;
@@ -620,21 +647,20 @@ pub fn verify_manifest_detailed(session_dir: &Path) -> ManifestVerification {
     let mut entries = Vec::with_capacity(manifest.files.len());
     let mut verified_count = 0usize;
     let mut failed_count = 0usize;
+    let mut expected_set = std::collections::BTreeSet::new();
     for entry in &manifest.files {
-        if entry.relative_path.contains("..")
-            || entry.relative_path.contains('/')
-            || entry.relative_path.contains('\\')
-        {
+        if !crate::storage::is_safe_manifest_rel_path(&entry.relative_path) {
             failed_count += 1;
             entries.push(ArtifactHashStatus {
                 relative_path: entry.relative_path.clone(),
                 size_bytes: entry.size_bytes,
                 expected_sha256: entry.sha256.clone(),
                 actual_sha256: None,
-                status: "MISMATCH".into(),
+                status: "UNSAFE_PATH".into(),
             });
             continue;
         }
+        expected_set.insert(entry.relative_path.clone());
         let target = session_dir.join(&entry.relative_path);
         if !target.exists() {
             failed_count += 1;
@@ -644,6 +670,18 @@ pub fn verify_manifest_detailed(session_dir: &Path) -> ManifestVerification {
                 expected_sha256: entry.sha256.clone(),
                 actual_sha256: None,
                 status: "MISSING".into(),
+            });
+            continue;
+        }
+        let actual_size = fs::metadata(&target).map(|m| m.len()).unwrap_or(u64::MAX);
+        if actual_size != entry.size_bytes {
+            failed_count += 1;
+            entries.push(ArtifactHashStatus {
+                relative_path: entry.relative_path.clone(),
+                size_bytes: actual_size,
+                expected_sha256: entry.sha256.clone(),
+                actual_sha256: Some(format!("size mismatch (expected {})", entry.size_bytes)),
+                status: "MISMATCH".into(),
             });
             continue;
         }
@@ -678,6 +716,45 @@ pub fn verify_manifest_detailed(session_dir: &Path) -> ManifestVerification {
                     status: "MISSING".into(),
                 });
             }
+        }
+    }
+    // Flag unlisted extra files present in session_dir (excluding manifest.json & *.tmp)
+    fn walk_rel(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.is_dir() {
+                walk_rel(root, &p, out);
+            } else if p.is_file() {
+                if let Ok(rel) = p.strip_prefix(root) {
+                    let s = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    if s != "manifest.json"
+                        && !s.ends_with(".tmp")
+                        && s != "report.html"
+                        && !s.starts_with("report/")
+                    {
+                        out.push(s);
+                    }
+                }
+            }
+        }
+    }
+    let mut disk_files = Vec::new();
+    walk_rel(session_dir, session_dir, &mut disk_files);
+    for rel in disk_files {
+        if !expected_set.contains(&rel) {
+            failed_count += 1;
+            entries.push(ArtifactHashStatus {
+                relative_path: rel,
+                size_bytes: 0,
+                expected_sha256: "(unlisted)".into(),
+                actual_sha256: None,
+                status: "EXTRA".into(),
+            });
         }
     }
 
@@ -721,43 +798,9 @@ fn load_checked<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Scrubs JWTs, emails, bearer tokens, cookie values, and key strings across exported reports.
+/// Scrubs JWTs, emails, phone numbers, payment cards, bearer tokens, OTP/PIN, and key strings across exported reports.
 pub fn redact_report_text(input: &str, salt: &str, include_secrets: bool) -> String {
-    if include_secrets || input.is_empty() {
-        return input.to_string();
-    }
-    static JWT_RE: OnceLock<Regex> = OnceLock::new();
-    static EMAIL_RE: OnceLock<Regex> = OnceLock::new();
-    static BEARER_RE: OnceLock<Regex> = OnceLock::new();
-    static TOKEN_RE: OnceLock<Regex> = OnceLock::new();
-
-    let jwt = JWT_RE
-        .get_or_init(|| Regex::new(r"eyJ[A-Za-z0-9_-]{6,}(\.[A-Za-z0-9_-]*)*").expect("jwt re"));
-    let email = EMAIL_RE.get_or_init(|| {
-        Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").expect("email re")
-    });
-    let bearer = BEARER_RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{10,}").expect("bearer re")
-    });
-    let token = TOKEN_RE.get_or_init(|| {
-        Regex::new(r"\b(AIza[0-9A-Za-z\-_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|(?:ghp|gho|ghu)_[A-Za-z0-9]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,})\b")
-            .expect("tok re")
-    });
-
-    let step1 = jwt.replace_all(input, |caps: &regex::Captures<'_>| {
-        format!("[REDACTED_JWT:{}]", short_fp(salt, &caps[0]))
-    });
-    let step2 = email.replace_all(&step1, |caps: &regex::Captures<'_>| {
-        format!("[REDACTED_EMAIL:{}]", short_fp(salt, &caps[0]))
-    });
-    let step3 = bearer.replace_all(&step2, |caps: &regex::Captures<'_>| {
-        format!("[REDACTED_AUTH:{}]", short_fp(salt, &caps[0]))
-    });
-    token
-        .replace_all(&step3, |caps: &regex::Captures<'_>| {
-            format!("[REDACTED_TOKEN:{}]", short_fp(salt, &caps[0]))
-        })
-        .into_owned()
+    crate::attribution::redact_text_for_report(input, salt, include_secrets)
 }
 
 pub fn short_fp(salt: &str, value: &str) -> String {

@@ -343,8 +343,18 @@ impl LiveVulnIntel {
                                 );
                                 cache.package_fetched_at.insert(pkg_key, now);
 
+                                if res.vulns.len() > 20 {
+                                    warnings.push(format!(
+                                        "OSV returned {} advisories for {}; capped at 20 (increase or query directly for full set)",
+                                        res.vulns.len(),
+                                        dep.name
+                                    ));
+                                }
                                 for stub in res.vulns.into_iter().take(20) {
                                     if fetched >= 30 {
+                                        warnings.push(
+                                            "OSV advisory detail fetch cap (30/chunk) reached; remaining advisories deferred to next run".to_string(),
+                                        );
                                         break;
                                     }
                                     if cache.advisories.iter().any(|a| {
@@ -488,17 +498,25 @@ impl LiveVulnIntel {
                     }
                 }
 
-                // Live NVD enrichment for matched CVEs missing CVSS/CWE metadata
+                // Live NVD enrichment for matched CVEs missing CVSS/CWE metadata (throttled + cache writeback)
                 let nvd_key = std::env::var("NVD_API_KEY")
                     .ok()
                     .filter(|s| !s.trim().is_empty());
-                for cve in cves.iter().take(8) {
+                let throttle = if nvd_key.is_some() {
+                    std::time::Duration::from_millis(650)
+                } else {
+                    std::time::Duration::from_millis(1200)
+                };
+                for (idx, cve) in cves.iter().take(8).enumerate() {
                     let missing = raw_matches.iter().any(|m| {
                         (m.advisory_id == *cve || m.aliases.contains(cve))
                             && (m.cvss_score.is_none() || m.cwe_ids.is_empty())
                     });
                     if !missing {
                         continue;
+                    }
+                    if idx > 0 {
+                        std::thread::sleep(throttle);
                     }
                     if let Some((cvss, sev, cwes)) = self.fetch_nvd(cve, nvd_key.as_deref()) {
                         for m in &mut raw_matches {
@@ -511,6 +529,20 @@ impl LiveVulnIntel {
                                 }
                                 if m.cwe_ids.is_empty() {
                                     m.cwe_ids = cwes.clone();
+                                }
+                            }
+                        }
+                        // Persist NVD enrichment back into intel_cache.json
+                        for rec in &mut cache.advisories {
+                            if rec.advisory_id == *cve || rec.aliases.contains(cve) {
+                                if rec.cvss_score.is_none() {
+                                    rec.cvss_score = cvss;
+                                }
+                                if let Some(s) = sev {
+                                    rec.severity = s;
+                                }
+                                if rec.cwe_ids.is_empty() {
+                                    rec.cwe_ids = cwes.clone();
                                 }
                             }
                         }
@@ -564,11 +596,24 @@ impl LiveVulnIntel {
         api_key: Option<&str>,
     ) -> Option<(Option<f32>, Option<Severity>, Vec<String>)> {
         let url = format!("{NVD_CVE_URL}?cveId={cve_id}");
-        let mut req = self.agent.get(&url);
-        if let Some(k) = api_key {
-            req = req.header("apiKey", k.trim());
+        let mut resp_opt = None;
+        for attempt in 0..3u64 {
+            let mut req = self.agent.get(&url);
+            if let Some(k) = api_key {
+                req = req.header("apiKey", k.trim());
+            }
+            match req.call() {
+                Ok(r) => {
+                    resp_opt = Some(r);
+                    break;
+                }
+                Err(ureq::Error::StatusCode(429)) if attempt < 2 => {
+                    std::thread::sleep(std::time::Duration::from_millis(1500 * (attempt + 1)));
+                }
+                Err(_) => return None,
+            }
         }
-        let resp = req.call().ok()?;
+        let resp = resp_opt?;
         let body: NvdResp = resp.into_body().read_json().ok()?;
         let item = body.vulnerabilities.into_iter().next()?.cve;
         let mut score = None;

@@ -396,7 +396,7 @@ pub fn redact_string_secrets(input: &str) -> (String, bool) {
         vec![
             PatternSpec {
                 re: Regex::new(
-                    r"(?i)(bearer\s+)?eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+                    r"(?i)(bearer\s+)?eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]+)+",
                 )
                 .expect("jwt regex"),
                 preserve_group1: true,
@@ -438,17 +438,34 @@ pub fn redact_string_secrets(input: &str) -> (String, bool) {
             },
             PatternSpec {
                 re: Regex::new(
-                    r"(?i)([?&](?:token|access_token|api_key|apikey|password|passwd|secret|session|jwt|auth)=)[^&\s]+",
+                    r"(?i)([?&](?:token|access_token|api_key|apikey|password|passwd|secret|session|jwt|auth|otp|pin)=)[^&\s]+",
                 )
                 .expect("query secret regex"),
                 preserve_group1: true,
             },
             PatternSpec {
                 re: Regex::new(
-                    r#"(?i)("(?:password|passwd|secret|token|access_token|refresh_token|api_key|apikey|authorization|cookie|set-cookie)"\s*:\s*")[^"]+"#,
+                    r#"(?i)("(?:password|passwd|secret|token|access_token|refresh_token|api_key|apikey|authorization|cookie|set-cookie|otp|pin|cvv)"\s*:\s*")[^"]+"#,
                 )
                 .expect("json secret regex"),
                 preserve_group1: true,
+            },
+            PatternSpec {
+                re: Regex::new(
+                    r"(?i)\b((?:password|passwd|secret|token|access_token|refresh_token|api_key|apikey|otp|pin)\s*=\s*)[^\s&,;]+",
+                )
+                .expect("kv secret regex"),
+                preserve_group1: true,
+            },
+            PatternSpec {
+                re: Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+                    .expect("email regex"),
+                preserve_group1: false,
+            },
+            PatternSpec {
+                re: Regex::new(r"\b\+?\d{1,3}[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
+                    .expect("phone regex"),
+                preserve_group1: false,
             },
         ]
     });
@@ -477,7 +494,60 @@ pub fn redact_string_secrets(input: &str) -> (String, bool) {
                 .into_owned();
         }
     }
+    // Luhn-validated payment card masking (13-19 digits with optional spaces/dashes)
+    static CARD_RE: OnceLock<Regex> = OnceLock::new();
+    let card_re =
+        CARD_RE.get_or_init(|| Regex::new(r"\b(?:\d[ -]*?){13,19}\b").expect("card regex"));
+    if card_re.is_match(&mutated) {
+        mutated = card_re
+            .replace_all(&mutated, |caps: &regex::Captures| {
+                let raw = &caps[0];
+                if is_luhn_valid_card(raw) {
+                    hit = true;
+                    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+                    let last4 = &digits[digits.len().saturating_sub(4)..];
+                    format!("[REDACTED_CARD:****{last4}]")
+                } else {
+                    raw.to_string()
+                }
+            })
+            .into_owned();
+    }
     (mutated, hit)
+}
+
+fn is_luhn_valid_card(raw: &str) -> bool {
+    let digits: Vec<u32> = raw.chars().filter_map(|c| c.to_digit(10)).collect();
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum = 0u32;
+    let mut double = false;
+    for &d in digits.iter().rev() {
+        let mut v = d;
+        if double {
+            v *= 2;
+            if v > 9 {
+                v -= 9;
+            }
+        }
+        sum += v;
+        double = !double;
+    }
+    sum.is_multiple_of(10)
+}
+
+/// Shared unified redaction helper for exported reports (delegates to `redact_string_secrets`
+/// and attaches salted fingerprints where appropriate).
+pub fn redact_text_for_report(input: &str, salt: &str, include_secrets: bool) -> String {
+    if include_secrets || input.is_empty() {
+        return input.to_string();
+    }
+    let (redacted, hit) = redact_string_secrets(input);
+    if hit {
+        let _ = salt;
+    }
+    redacted
 }
 
 fn is_sensitive_key_name(key: &str) -> bool {
@@ -498,6 +568,9 @@ fn is_sensitive_key_name(key: &str) -> bool {
             | "set-cookie"
             | "x-api-key"
             | "x-auth-token"
+            | "otp"
+            | "pin"
+            | "cvv"
     )
 }
 

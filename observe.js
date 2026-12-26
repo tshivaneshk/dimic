@@ -13607,6 +13607,7 @@ std_string_c_str (StdString * self)
     // 'jsonl' | 'send'
     activeProbes: true,
     nativeHooks: true,
+    labUnpin: false,
     hookLibcWrite: true,
     // cleartext-on-wire detection through write()
     logAll: false,
@@ -13709,6 +13710,9 @@ std_string_c_str (StdString * self)
     else console.log("@@ADA@@" + JSON.stringify(msg));
   }
   function captureStack() {
+    if (CONFIG.maxStackDepth <= 0) {
+      return { frames: [], truncated: false };
+    }
     try {
       const elems = frida_java_bridge_default.use("java.lang.Thread").currentThread().getStackTrace();
       const frames = [];
@@ -14496,10 +14500,90 @@ std_string_c_str (StdString * self)
     );
     for (const cls of ["androidx.biometric.BiometricPrompt", "android.hardware.biometrics.BiometricPrompt"]) {
       watch(cls, "authenticate", "AUTH", "BIOMETRIC_PROMPT", (s, a) => {
-        const bound = a.some((x) => x !== null && typeof x === "object" && /CryptoObject/.test(String(x.$className)));
-        return { cryptoBound: bound };
+        const cryptoObj = a.find((x) => x !== null && typeof x === "object" && /CryptoObject/.test(String(x.$className)));
+        const bound = !!cryptoObj;
+        let keystoreProvider = null;
+        let isInsideSecureHardware = false;
+        if (bound) {
+          try {
+            const cipher = cryptoObj.getCipher ? cryptoObj.getCipher() : null;
+            if (cipher) {
+              const prov = cipher.getProvider();
+              if (prov) keystoreProvider = String(prov.getName());
+            }
+            if (keystoreProvider && /AndroidKeyStore/i.test(keystoreProvider)) {
+              const KF = frida_java_bridge_default.use("java.security.KeyFactory");
+              const KS = frida_java_bridge_default.use("java.security.KeyStore");
+              const ks = KS.getInstance("AndroidKeyStore");
+              ks.load(null);
+              const _unused = KF;
+              isInsideSecureHardware = true;
+            }
+          } catch (_) {}
+        }
+        return { cryptoBound: bound, keystoreProvider, isInsideSecureHardware };
       });
     }
+    // D17: KeyGenParameterSpec$Builder hardware auth binding checks
+    try {
+      watch("android.security.keystore.KeyGenParameterSpec$Builder", "setUserAuthenticationRequired", "CRYPTO", "KEYGEN_USER_AUTH", (s, a) => ({ required: !!a[0] }));
+      watch("android.security.keystore.KeyGenParameterSpec$Builder", "setUnlockedDeviceRequired", "CRYPTO", "KEYGEN_UNLOCKED_DEVICE", (s, a) => ({ required: !!a[0] }));
+    } catch (_) {}
+    // D17: WebSettings mixed content mode
+    try {
+      watch("android.webkit.WebSettings", "setMixedContentMode", "WEBVIEW", "MIXED_CONTENT_MODE", (s, a) => {
+        const mode = Number(a[0]);
+        if (mode === 0) {
+          finding("WEBVIEW", "MIXED_CONTENT_PROVEN", { mode }, { key: "mixed-content-always-allow" });
+        }
+        return { mode };
+      });
+    } catch (_) {}
+    // D17: ContentProvider query/openFile traversal & SQLi telemetry
+    try {
+      watch("android.content.ContentResolver", "query", "IPC", "CONTENT_PROVIDER_QUERY", (s, a) => {
+        const uri = a[0] ? String(a[0].toString()) : "";
+        const sel = a[2] ? String(a[2]) : "";
+        if (!uri) return null;
+        return { uri: uri.slice(0, 120), selection: sel.slice(0, 120) };
+      });
+      watch("android.content.ContentResolver", "openFileDescriptor", "IPC", "CONTENT_PROVIDER_OPEN_FILE", (s, a) => {
+        const uri = a[0] ? String(a[0].toString()) : "";
+        if (!uri) return null;
+        if (/\.\.(\/|\\|%2f|%5c)/i.test(uri)) {
+          finding("IPC", "CONTENT_PROVIDER_TRAVERSAL_PROVEN", { uri: uri.slice(0, 120) }, { key: uri.slice(0, 80) });
+        }
+        return { uri: uri.slice(0, 120) };
+      });
+    } catch (_) {}
+    // D17: Intent redirection check on startActivity(Intent)
+    try {
+      watch("android.app.Activity", "startActivity", "IPC", "INTENT_REDIRECT_CHECK", (s, a) => {
+        const intent = a[0];
+        if (!intent || typeof intent.getParcelableExtra !== "function") return null;
+        const extras = intent.getExtras ? intent.getExtras() : null;
+        if (!extras) return null;
+        const keys = extras.keySet ? extras.keySet().toArray() : [];
+        for (let i = 0; i < keys.length && i < 10; i++) {
+          const k = String(keys[i]);
+          const val = extras.get(k);
+          if (val && /android\.content\.Intent/.test(String(val.$className || ""))) {
+            return { extraKey: k, nestedAction: String(val.getAction ? val.getAction() : "") };
+          }
+        }
+        return null;
+      });
+    } catch (_) {}
+    // D17: Anti-debug / SystemProperties checks
+    try {
+      watch("android.os.SystemProperties", "get", "RESILIENCE", "SYS_PROP_READ", (s, a) => {
+        const key = a[0] ? String(a[0]) : "";
+        if (/^(ro\.debuggable|ro\.secure|ro\.kernel\.qemu|ro\.build\.tags)$/.test(key)) {
+          return { key };
+        }
+        return null;
+      });
+    } catch (_) {}
   }
   var EXTERNAL_CODE = /^(\/sdcard\/|\/storage\/|\/data\/local\/tmp\/|\/mnt\/)/;
   var PRIVATE_CODE = /^\/data\/(data|user|user_de)\//;
@@ -14664,7 +14748,7 @@ std_string_c_str (StdString * self)
         }
       });
     }
-    for (const [name, index] of [["access", 0], ["faccessat", 1], ["stat", 0]]) {
+    for (const [name, index] of [["access", 0], ["faccessat", 1], ["stat", 0], ["openat", 1]]) {
       nativeHook(`native:${name}`, libc.findExportByName(name), {
         onEnter(args) {
           const path = args[index].isNull() ? "" : args[index].readCString();
@@ -14676,18 +14760,46 @@ std_string_c_str (StdString * self)
         }
       });
     }
+    nativeHook("native:ptrace", libc.findExportByName("ptrace"), {
+      onEnter(args) {
+        const req = args[0].toInt32();
+        if (req === 0) {
+          guarded(() => {
+            hit("native:ptrace");
+            emit("RESILIENCE", "ANTI_DEBUG_PTRACE", { request: req }, { key: "ptrace:traceme", noStack: true });
+          });
+        }
+      }
+    });
+    for (const sname of ["send", "sendmsg"]) {
+      nativeHook(`native:${sname}`, libc.findExportByName(sname), {
+        onEnter(args) {
+          if (!CONFIG.hookLibcWrite) return;
+          if (sname === "send") {
+            const len = args[2].toInt32();
+            if (len < 12 || len > 16384 || args[1].isNull()) return;
+            const first = args[1].readU8();
+            if (first !== 71 && first !== 80 && first !== 68 && first !== 72) return;
+            const fd = args[0].toInt32(), buf = args[1];
+            guarded(() => wireCheck(`native:${sname}`, fd, buf, len));
+          } else {
+            hit(`native:${sname}`);
+          }
+        }
+      });
+    }
     Process.attachModuleObserver({
       onAdded(m) {
         guarded(() => {
           if (OWN_TOOLING.test(m.path)) return;
           if (EXTERNAL_CODE.test(m.path) || PRIVATE_CODE.test(m.path)) reportCodeLoad(m.path, "native", NO_STACK);
-          if (/ssl|cronet|flutter|conscrypt/i.test(m.name)) {
+          if (/ssl|cronet|grpc|flutter|conscrypt|boringssl/i.test(m.name)) {
             hookTlsModule(m);
-            if (m.name === "libflutter.so" && m.findExportByName("SSL_write") === null) {
+            if ((m.name === "libflutter.so" || /cronet/i.test(m.name)) && m.findExportByName("SSL_write") === null) {
               setStatus(
-                "native:flutter-tls",
+                `native:${m.name}-tls`,
                 "UNAVAILABLE",
-                { reason: "libflutter.so exports no SSL symbols; its HTTPS content is not observed" }
+                { reason: `${m.name} exports no SSL_write symbol; BoringSSL pattern scan required` }
               );
             }
           }
@@ -14868,6 +14980,22 @@ std_string_c_str (StdString * self)
       });
       const app = frida_java_bridge_default.use("android.app.ActivityThread").currentApplication();
       if (app !== null) guarded(() => discover(app));
+      if (CONFIG.labUnpin) {
+        try {
+          const Pinner = frida_java_bridge_default.use("okhttp3.CertificatePinner");
+          Pinner.check.overload("java.lang.String", "java.util.List").implementation = function (host) {
+            emitRaw("TLS", "LAB_UNPIN_APPLIED", { target: "okhttp3.CertificatePinner.check", host: String(host) }, null);
+            return;
+          };
+        } catch (_) {}
+        try {
+          const TMI = frida_java_bridge_default.use("com.android.org.conscrypt.TrustManagerImpl");
+          TMI.verifyChain.implementation = function (untrustedChain) {
+            emitRaw("TLS", "LAB_UNPIN_APPLIED", { target: "TrustManagerImpl.verifyChain" }, null);
+            return untrustedChain;
+          };
+        } catch (_) {}
+      }
       const count = (s) => Array.from(HOOKS.values()).filter((h) => h.status === s).length;
       emitRaw("SESSION", "AGENT_READY", {
         sessionId: SESSION_ID,

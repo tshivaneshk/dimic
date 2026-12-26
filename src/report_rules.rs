@@ -2071,14 +2071,26 @@ pub fn build_enhanced_sarif_210(model: &ReportModel, include_secrets: bool) -> s
                 )
                 .collect();
 
+            use sha2::{Digest, Sha256};
+            let mut fps = serde_json::Map::new();
+            fps.insert(
+                "dedupeKey/v1".into(),
+                serde_json::Value::String(hex::encode(Sha256::digest(f.dedupe_key.as_bytes()))),
+            );
+            if let Some(ref vf) = f.value_fingerprint {
+                if !vf.trim().is_empty() {
+                    fps.insert(
+                        "valueFingerprint/v1".into(),
+                        serde_json::Value::String(vf.clone()),
+                    );
+                }
+            }
+
             serde_json::json!({
                 "ruleId": f.rule_id,
                 "level": level,
                 "message": { "text": msg },
-                "partialFingerprints": {
-                    "dedupeKey/v1": f.dedupe_key,
-                    "valueFingerprint/v1": f.value_fingerprint.clone().unwrap_or_default()
-                },
+                "partialFingerprints": serde_json::Value::Object(fps),
                 "locations": [{
                     "physicalLocation": phys,
                     "logicalLocations": [{
@@ -2098,6 +2110,29 @@ pub fn build_enhanced_sarif_210(model: &ReportModel, include_secrets: bool) -> s
                 }
             })
         })
+        .collect();
+
+    let mut masvs_ids = BTreeSet::new();
+    let mut cwe_ids = BTreeSet::new();
+    for f in &model.findings {
+        for m in &f.masvs_ids {
+            if !m.trim().is_empty() {
+                masvs_ids.insert(m.clone());
+            }
+        }
+        for c in &f.cwe_ids {
+            if !c.trim().is_empty() {
+                cwe_ids.insert(c.clone());
+            }
+        }
+    }
+    let masvs_taxa: Vec<serde_json::Value> = masvs_ids
+        .into_iter()
+        .map(|id| serde_json::json!({ "id": id }))
+        .collect();
+    let cwe_taxa: Vec<serde_json::Value> = cwe_ids
+        .into_iter()
+        .map(|id| serde_json::json!({ "id": id }))
         .collect();
 
     serde_json::json!({
@@ -2120,12 +2155,14 @@ pub fn build_enhanced_sarif_210(model: &ReportModel, include_secrets: bool) -> s
                 {
                     "name": "OWASP-MASVS",
                     "version": "2.1.0",
-                    "informationUri": "https://mas.owasp.org/MASVS/"
+                    "informationUri": "https://mas.owasp.org/MASVS/",
+                    "taxa": masvs_taxa
                 },
                 {
                     "name": "CWE",
                     "organization": "MITRE",
-                    "informationUri": "https://cwe.mitre.org/"
+                    "informationUri": "https://cwe.mitre.org/",
+                    "taxa": cwe_taxa
                 }
             ],
             "results": results

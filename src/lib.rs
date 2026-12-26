@@ -55,6 +55,7 @@ pub struct AnalyzeConfig {
     pub no_at_rest: bool,
     pub ignore_debuggable: bool,
     pub lab_unpin: bool,
+    pub no_stack: bool,
     pub offline: bool,
     pub frida_version: Option<String>,
     pub mapping_path: Option<PathBuf>,
@@ -100,11 +101,11 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     }
 
     let root = adb.negotiate_root(&serial)?;
-    let pid = match cfg.mode {
+    let mut pid = match cfg.mode {
         AttachMode::Spawn => {
             let _ = adb.run(Some(&serial), &["shell", "am", "force-stop", &cfg.package]);
-            std::thread::sleep(Duration::from_millis(300));
-            adb.launch_app(&serial, &cfg.package)?
+            std::thread::sleep(Duration::from_millis(250));
+            0
         }
         AttachMode::Attach => {
             if let Some(p) = cfg.pid {
@@ -120,13 +121,22 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     let tmp_abi = adb
         .run(Some(&serial), &["shell", "getprop", "ro.product.cpu.abi"])
         .unwrap_or_default();
-    let proc_arch = adb.detect_process_frida_arch(&serial, root, pid, tmp_abi.trim());
+    let proc_arch = if pid > 0 {
+        adb.detect_process_frida_arch(&serial, root, pid, tmp_abi.trim())
+    } else {
+        match tmp_abi.trim() {
+            a if a.starts_with("arm64") => "arm64",
+            a if a.starts_with("x86_64") => "x86_64",
+            "x86" => "x86",
+            _ => "arm",
+        }
+    };
     let dev_info = adb.device_info(&serial, root, proc_arch);
     let frida_ver = resolve_frida_version(cfg.frida_version.as_deref());
 
     eprintln!(
-        "[STEP] Target: {} (pid={pid}) on {} ({}, proc={proc_arch}, root={}, frida={frida_ver})",
-        cfg.package, dev_info.model, serial, dev_info.root_mode
+        "[STEP] Target: {} (mode={}, pid={pid}) on {} ({}, proc={proc_arch}, root={}, frida={frida_ver})",
+        cfg.package, cfg.mode.as_str(), dev_info.model, serial, dev_info.root_mode
     );
 
     let remote_inject = ensure_frida_inject_on_device(
@@ -141,25 +151,46 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     let session_id = format!(
         "sess-{}-{:08x}",
         Utc::now().format("%Y%m%d-%H%M%S"),
-        pid ^ (Utc::now().timestamp() as u32)
+        (pid as u64 ^ Utc::now().timestamp() as u64) as u32
     );
     let safe_pkg = sanitize_filename(&cfg.package)?;
     let session_dir = cfg.output_dir.join(format!("{safe_pkg}-{session_id}"));
     fs::create_dir_all(&session_dir)?;
 
-    let agent_script = build_agent_script(&session_id, cfg.lab_unpin, true)?;
+    let agent_script = build_agent_script(&session_id, cfg.lab_unpin, !cfg.no_stack)?;
     let (tx, rx) = mpsc::sync_channel::<StreamMsg>(4096);
 
-    let injection = ActiveInjection::start(
-        adb.clone(),
-        serial.clone(),
-        root,
-        remote_inject,
-        pid,
-        &session_id,
-        &agent_script,
-        tx,
-    )?;
+    let mut injection = match cfg.mode {
+        AttachMode::Spawn => ActiveInjection::start_spawn(
+            adb.clone(),
+            serial.clone(),
+            root,
+            remote_inject.clone(),
+            &cfg.package,
+            &session_id,
+            &agent_script,
+            tx.clone(),
+        )?,
+        AttachMode::Attach => ActiveInjection::start(
+            adb.clone(),
+            serial.clone(),
+            root,
+            remote_inject.clone(),
+            pid,
+            &session_id,
+            &agent_script,
+            tx.clone(),
+        )?,
+    };
+    if pid == 0 {
+        for _ in 0..20 {
+            if let Ok(Some(p)) = adb.pidof(&serial, &cfg.package) {
+                pid = p;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
 
     let stop_flag = Arc::new(AtomicBool::new(false));
     let ctrlc_flag = Arc::clone(&stop_flag);
@@ -271,7 +302,7 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                                         let sub = item
                                             .get("subsystem")
                                             .and_then(|v| v.as_str())
-                                            .unwrap_or("general");
+                                            .unwrap_or_else(|| infer_hook_subsystem(name));
                                         let st = item
                                             .get("status")
                                             .and_then(|v| v.as_str())
@@ -284,25 +315,32 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                                             .get("reason")
                                             .and_then(|v| v.as_str())
                                             .map(str::to_string);
-                                        hooks.insert(
-                                            name.to_string(),
-                                            HookCoverage {
+                                        hooks
+                                            .entry(name.to_string())
+                                            .and_modify(|h| {
+                                                if hook_status_rank(st)
+                                                    >= hook_status_rank(&h.status)
+                                                {
+                                                    h.status = st.to_string();
+                                                }
+                                                h.subsystem = sub.to_string();
+                                                h.execution_count = h.execution_count.max(cnt);
+                                                if reason.is_some() {
+                                                    h.reason = reason.clone();
+                                                }
+                                            })
+                                            .or_insert_with(|| HookCoverage {
                                                 hook_name: name.to_string(),
                                                 subsystem: sub.to_string(),
                                                 status: st.to_string(),
                                                 execution_count: cnt,
                                                 reason,
-                                            },
-                                        );
+                                            });
                                     }
                                 }
                             }
-                            if let Some(obj) = ev
-                                .fields
-                                .get("throttled_counts")
-                                .and_then(|v| v.as_object())
-                            {
-                                total_throttled = obj.values().filter_map(|v| v.as_u64()).sum();
+                            if let Some(val) = ev.fields.get("throttled_counts") {
+                                total_throttled = parse_throttled_counts(val);
                             }
                             jsonl.write_event(&ev)?;
                             total_persisted += 1;
@@ -316,12 +354,17 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                                     .fields
                                     .get("subsystem")
                                     .and_then(|v| v.as_str())
-                                    .unwrap_or("general");
+                                    .unwrap_or_else(|| infer_hook_subsystem(name));
                                 let st = ev
                                     .fields
                                     .get("status")
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("INSTALLED");
+                                let cnt = ev
+                                    .fields
+                                    .get("executionCount")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0);
                                 let reason = ev
                                     .fields
                                     .get("reason")
@@ -329,11 +372,21 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                                     .map(str::to_string);
                                 hooks
                                     .entry(name.to_string())
+                                    .and_modify(|h| {
+                                        if hook_status_rank(st) >= hook_status_rank(&h.status) {
+                                            h.status = st.to_string();
+                                        }
+                                        h.subsystem = sub.to_string();
+                                        h.execution_count = h.execution_count.max(cnt);
+                                        if reason.is_some() {
+                                            h.reason = reason.clone();
+                                        }
+                                    })
                                     .or_insert_with(|| HookCoverage {
                                         hook_name: name.to_string(),
                                         subsystem: sub.to_string(),
                                         status: st.to_string(),
-                                        execution_count: 0,
+                                        execution_count: cnt,
                                         reason,
                                     });
                             }
@@ -421,7 +474,42 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
                     eprintln!("{line}");
                 }
             }
-            Ok(StreamMsg::ProcessExited) => {
+            Ok(StreamMsg::ProcessExited { pid: exited_pid }) => {
+                let crash_lines = adb.capture_crash_logcat(&serial, &cfg.package);
+                if !crash_lines.is_empty() {
+                    let _ = atomic_write_str(
+                        &session_dir.join("crash_logcat.txt"),
+                        &crash_lines.join("\n"),
+                    );
+                }
+                // Attempt respawn re-attach if the package restarted under a new PID and user hasn't stopped.
+                let new_pid = if !stop_flag.load(Ordering::Relaxed) {
+                    adb.list_package_pids(&serial, &cfg.package)
+                        .ok()
+                        .and_then(|pids| pids.into_iter().find(|&p| p != exited_pid && p > 0))
+                } else {
+                    None
+                };
+                if let Some(np) = new_pid {
+                    eprintln!(
+                        "[INFO] Process {exited_pid} exited; re-attaching to respawned PID {np}..."
+                    );
+                    if let Ok(new_inj) = ActiveInjection::start(
+                        adb.clone(),
+                        serial.clone(),
+                        root,
+                        remote_inject.clone(),
+                        np,
+                        &session_id,
+                        &agent_script,
+                        tx.clone(),
+                    ) {
+                        let _ = injection.stop_and_cleanup();
+                        injection = new_inj;
+                        pid = np;
+                        continue;
+                    }
+                }
                 termination_reason = "PROCESS_EXITED".to_string();
                 stop_flag.store(true, Ordering::Relaxed);
                 break;
@@ -466,15 +554,39 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     }
 
     stop_flag.store(true, Ordering::Relaxed);
-    drop(rx);
+    drop(tx);
     let total_dropped = injection.stop_and_cleanup();
+    // Drain any buffered events (including final FLUSH_SUMMARY) before closing JSONL.
+    while let Ok(msg) = rx.try_recv() {
+        if let StreamMsg::EventJson(raw) = msg {
+            if let Ok(mut ev) = serde_json::from_str::<RuntimeEvent>(&raw) {
+                redact_event_in_place(&mut ev, &salt);
+                if ev.category == "SESSION" && ev.event == "FLUSH_SUMMARY" {
+                    if let Some(val) = ev.fields.get("throttled_counts") {
+                        total_throttled = parse_throttled_counts(val);
+                    }
+                }
+                let _ = jsonl.write_event(&ev);
+                total_received += 1;
+                total_persisted += 1;
+            }
+        }
+    }
+    drop(rx);
     jsonl.flush()?;
 
     // Reconcile throttled JS count inside received total
     let total_events_received_reconciled = total_received + total_throttled;
 
     if !cfg.no_at_rest {
-        match crate::at_rest::inspect_sandbox_at_rest(&adb, &serial, root, &cfg.package) {
+        let data_dir_hint = verifier.app_profile().and_then(|p| p.data_dir.as_deref());
+        match crate::at_rest::inspect_sandbox_at_rest(
+            &adb,
+            &serial,
+            root,
+            &cfg.package,
+            data_dir_hint,
+        ) {
             Ok((ar_findings, at_rest_hits, sandbox_dump)) => {
                 for f in ar_findings {
                     verifier.inject_finding(f);
@@ -614,6 +726,17 @@ pub fn run_analyze(cfg: AnalyzeConfig) -> Result<AnalyzeResult> {
     })
 }
 
+fn hook_status_rank(status: &str) -> u8 {
+    match status {
+        "FAILED" => 5,
+        "EXECUTED" => 4,
+        "INSTALLED" => 3,
+        "UNAVAILABLE" | "SKIPPED" => 2,
+        "PENDING" => 1,
+        _ => 0,
+    }
+}
+
 fn format_api_details(ev: &RuntimeEvent) -> String {
     let mut parts = Vec::new();
     for (k, v) in ev.fields.iter().take(5) {
@@ -656,6 +779,94 @@ fn format_telemetry_sample(ev: &RuntimeEvent) -> String {
         .join(" ")
 }
 
+pub fn parse_throttled_counts(val: &serde_json::Value) -> u64 {
+    if let Some(arr) = val.as_array() {
+        arr.iter()
+            .filter_map(|item| item.get("count").and_then(|v| v.as_u64()))
+            .sum()
+    } else if let Some(obj) = val.as_object() {
+        obj.values().filter_map(|v| v.as_u64()).sum()
+    } else {
+        0
+    }
+}
+
+pub fn infer_hook_subsystem(hook_name: &str) -> &'static str {
+    let lower = hook_name.to_ascii_lowercase();
+    if lower.starts_with("native:") {
+        "native"
+    } else if lower.contains("webview") || lower.contains("webkit") {
+        "webview"
+    } else if lower.contains("sslcontext")
+        || lower.contains("hostnameverifier")
+        || lower.contains("certificatepinner")
+    {
+        "tls"
+    } else if lower.contains("url")
+        || lower.contains("okhttp")
+        || lower.contains("httpurlconnection")
+        || lower.contains("realcall")
+    {
+        "network"
+    } else if lower.contains("crypto")
+        || lower.contains("security.key")
+        || lower.contains("messagedigest")
+        || lower.contains("keystore")
+    {
+        "crypto"
+    } else if lower.contains("sharedpreferences")
+        || lower.contains("sqlite")
+        || lower.contains("fileoutputstream")
+    {
+        "storage"
+    } else if lower.contains("pendingintent")
+        || lower.contains("contentresolver")
+        || lower.contains("broadcast")
+        || lower.contains("service")
+        || lower.contains("receiver")
+        || lower.contains("startactivity")
+    {
+        "ipc"
+    } else if lower.contains("clipboard")
+        || lower.contains("location")
+        || lower.contains("camera")
+        || lower.contains("audio")
+        || lower.contains("mediarecorder")
+        || lower.contains("mediaprojection")
+        || lower.contains("smsmanager")
+        || lower.contains("accountmanager")
+        || lower.contains("telephony")
+        || lower.contains("settings$secure")
+        || lower.contains("getinstalled")
+    {
+        "privacy"
+    } else if lower.contains("jobscheduler")
+        || lower.contains("alarmmanager")
+        || lower.contains("devicepolicy")
+        || lower.contains("setcomponentenabled")
+    {
+        "persistence"
+    } else if lower.contains("biometric") {
+        "auth"
+    } else if lower.contains("processbuilder")
+        || lower.contains("classloader")
+        || lower.contains("dexfile")
+    {
+        "execution"
+    } else if lower.contains("android.util.log")
+        || lower.contains("os.debug")
+        || lower.contains("setflags")
+    {
+        "resilience"
+    } else if lower.contains("windowmanager") || lower.contains("onresume") {
+        "ui"
+    } else if lower.contains("instrumentation") {
+        "lifecycle"
+    } else {
+        "general"
+    }
+}
+
 pub fn check_session_dir_exists(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         return Err(AnalyzerError::Config(format!(
@@ -664,4 +875,56 @@ pub fn check_session_dir_exists(dir: &Path) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_both_throttled_counts_formats() {
+        let arr = serde_json::json!([
+            {"key": "NETWORK:DNS_LOOKUP:a.com", "count": 4},
+            {"key": "NETWORK:TLS_ENDPOINT:b.com", "count": 9}
+        ]);
+        assert_eq!(parse_throttled_counts(&arr), 13);
+
+        let obj = serde_json::json!({"a": 3, "b": 7});
+        assert_eq!(parse_throttled_counts(&obj), 10);
+    }
+
+    #[test]
+    fn infers_hook_subsystems_accurately() {
+        assert_eq!(infer_hook_subsystem("native:SSL_write:libssl.so"), "native");
+        assert_eq!(infer_hook_subsystem("javax.net.ssl.SSLContext.init"), "tls");
+        assert_eq!(
+            infer_hook_subsystem("okhttp3.internal.connection.RealCall.enqueue"),
+            "network"
+        );
+        assert_eq!(
+            infer_hook_subsystem("javax.crypto.Cipher.doFinal"),
+            "crypto"
+        );
+        assert_eq!(
+            infer_hook_subsystem("android.webkit.WebView.loadUrl"),
+            "webview"
+        );
+        assert_eq!(
+            infer_hook_subsystem("android.app.SharedPreferencesImpl$EditorImpl.putString"),
+            "storage"
+        );
+        assert_eq!(
+            infer_hook_subsystem("android.app.PendingIntent.getActivity"),
+            "ipc"
+        );
+        assert_eq!(
+            infer_hook_subsystem("android.content.ClipboardManager.getPrimaryClip"),
+            "privacy"
+        );
+        assert_eq!(
+            infer_hook_subsystem("java.lang.ProcessBuilder.start"),
+            "execution"
+        );
+        assert_eq!(infer_hook_subsystem("android.util.Log.d"), "resilience");
+    }
 }

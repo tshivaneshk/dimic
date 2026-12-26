@@ -662,6 +662,7 @@ pub struct FeedSyncReport {
 pub struct RuleFeedManager {
     pub cache_dir: PathBuf,
     pub offline: bool,
+    pub allow_unverified_feeds: bool,
     pub ttl_hours: i64,
     pub endpoints: FeedEndpoints,
 }
@@ -671,9 +672,15 @@ impl RuleFeedManager {
         Self {
             cache_dir,
             offline,
+            allow_unverified_feeds: false,
             ttl_hours: DEFAULT_TTL_HOURS,
             endpoints: FeedEndpoints::from_env(),
         }
+    }
+
+    pub fn with_allow_unverified_feeds(mut self, allow: bool) -> Self {
+        self.allow_unverified_feeds = allow;
+        self
     }
 
     pub fn with_endpoints(mut self, endpoints: FeedEndpoints) -> Self {
@@ -721,155 +728,166 @@ impl RuleFeedManager {
             }
         }
 
-        if !self.offline {
-            let now = Utc::now();
-            let agent = build_http_agent(10);
-            let _ = fs::create_dir_all(&self.cache_dir);
-            let mut tax_dirty = false;
+        if !self.offline && force_online {
+            if !self.allow_unverified_feeds {
+                report.warnings.push(
+                    "remote rule/signature feeds have no pinned SHA-256 signature; skipping online feed fetch (pass --allow-unverified-feeds to override)".to_string(),
+                );
+            } else {
+                let now = Utc::now();
+                let agent = build_http_agent(10);
+                let _ = fs::create_dir_all(&self.cache_dir);
+                let mut tax_dirty = false;
 
-            if force_online || is_stale(meta.rules.synced_at, self.ttl_hours, now) {
-                match fetch_with_etag(
-                    &agent,
-                    &self.endpoints.rules_url,
-                    meta.rules.etag.as_deref(),
-                ) {
-                    Ok(FetchResult::Updated { body, etag }) => {
-                        match RulesBundle::from_yaml_str(&body) {
-                            Ok(parsed) => {
-                                let sum = sha256_hex(&body);
-                                let _ = atomic_write_str(&rules_cache, &body);
-                                meta.rules = FeedItemMeta {
-                                    etag: etag.or(meta.rules.etag),
-                                    sha256: Some(sum),
-                                    synced_at: Some(now),
-                                };
-                                reg.rules.merge_overlay(parsed);
-                                reg.rules_source = format!("online:{}", self.endpoints.rules_url);
-                                report.rules_synced_online = true;
+                if is_stale(meta.rules.synced_at, self.ttl_hours, now) || force_online {
+                    match fetch_with_etag(
+                        &agent,
+                        &self.endpoints.rules_url,
+                        meta.rules.etag.as_deref(),
+                        self.allow_unverified_feeds,
+                    ) {
+                        Ok(FetchResult::Updated { body, etag }) => {
+                            match RulesBundle::from_yaml_str(&body) {
+                                Ok(parsed) => {
+                                    let sum = sha256_hex(&body);
+                                    let _ = atomic_write_str(&rules_cache, &body);
+                                    meta.rules = FeedItemMeta {
+                                        etag: etag.or(meta.rules.etag),
+                                        sha256: Some(sum),
+                                        synced_at: Some(now),
+                                    };
+                                    reg.rules.merge_overlay(parsed);
+                                    reg.rules_source =
+                                        format!("online:{}", self.endpoints.rules_url);
+                                    report.rules_synced_online = true;
+                                }
+                                Err(e) => report
+                                    .warnings
+                                    .push(format!("remote rules validation failed: {e}")),
                             }
-                            Err(e) => report
-                                .warnings
-                                .push(format!("remote rules validation failed: {e}")),
                         }
+                        Ok(FetchResult::NotModified) => {
+                            meta.rules.synced_at = Some(now);
+                            report.rules_synced_online = true;
+                        }
+                        Err(w) => report.warnings.push(format!("rules feed sync: {w}")),
                     }
-                    Ok(FetchResult::NotModified) => {
-                        meta.rules.synced_at = Some(now);
-                        report.rules_synced_online = true;
-                    }
-                    Err(w) => report.warnings.push(format!("rules feed sync: {w}")),
                 }
-            }
 
-            if force_online || is_stale(meta.signatures.synced_at, self.ttl_hours, now) {
-                match fetch_with_etag(
-                    &agent,
-                    &self.endpoints.signatures_url,
-                    meta.signatures.etag.as_deref(),
-                ) {
-                    Ok(FetchResult::Updated { body, etag }) => {
-                        match SdkDatabase::from_yaml_str(&body) {
-                            Ok(parsed) => {
-                                let sum = sha256_hex(&body);
-                                let _ = atomic_write_str(&sigs_cache, &body);
-                                meta.signatures = FeedItemMeta {
-                                    etag: etag.or(meta.signatures.etag),
-                                    sha256: Some(sum),
-                                    synced_at: Some(now),
-                                };
-                                sdk_db.merge_overlay(parsed);
-                                sdk_source = format!("online:{}", self.endpoints.signatures_url);
-                                report.signatures_synced_online = true;
+                if is_stale(meta.signatures.synced_at, self.ttl_hours, now) || force_online {
+                    match fetch_with_etag(
+                        &agent,
+                        &self.endpoints.signatures_url,
+                        meta.signatures.etag.as_deref(),
+                        self.allow_unverified_feeds,
+                    ) {
+                        Ok(FetchResult::Updated { body, etag }) => {
+                            match SdkDatabase::from_yaml_str(&body) {
+                                Ok(parsed) => {
+                                    let sum = sha256_hex(&body);
+                                    let _ = atomic_write_str(&sigs_cache, &body);
+                                    meta.signatures = FeedItemMeta {
+                                        etag: etag.or(meta.signatures.etag),
+                                        sha256: Some(sum),
+                                        synced_at: Some(now),
+                                    };
+                                    sdk_db.merge_overlay(parsed);
+                                    sdk_source =
+                                        format!("online:{}", self.endpoints.signatures_url);
+                                    report.signatures_synced_online = true;
+                                }
+                                Err(e) => report
+                                    .warnings
+                                    .push(format!("remote SDK signatures validation failed: {e}")),
                             }
-                            Err(e) => report
-                                .warnings
-                                .push(format!("remote SDK signatures validation failed: {e}")),
                         }
+                        Ok(FetchResult::NotModified) => {
+                            meta.signatures.synced_at = Some(now);
+                            report.signatures_synced_online = true;
+                        }
+                        Err(w) => report.warnings.push(format!("SDK signatures sync: {w}")),
                     }
-                    Ok(FetchResult::NotModified) => {
-                        meta.signatures.synced_at = Some(now);
-                        report.signatures_synced_online = true;
-                    }
-                    Err(w) => report.warnings.push(format!("SDK signatures sync: {w}")),
                 }
-            }
 
-            if force_online || is_stale(meta.masvs.synced_at, self.ttl_hours, now) {
-                match fetch_with_etag(
-                    &agent,
-                    &self.endpoints.masvs_url,
-                    meta.masvs.etag.as_deref(),
-                ) {
-                    Ok(FetchResult::Updated { body, etag }) => {
-                        match parse_owasp_masvs_yaml(&body) {
-                            Ok(parsed) => {
-                                meta.masvs.etag = etag.or(meta.masvs.etag);
-                                meta.masvs.synced_at = Some(now);
-                                reg.taxonomy.merge_overlay(parsed);
-                                reg.taxonomy_source =
-                                    format!("online:{}", self.endpoints.masvs_url);
-                                report.masvs_synced_online = true;
-                                tax_dirty = true;
+                if is_stale(meta.masvs.synced_at, self.ttl_hours, now) || force_online {
+                    match fetch_with_etag(
+                        &agent,
+                        &self.endpoints.masvs_url,
+                        meta.masvs.etag.as_deref(),
+                        self.allow_unverified_feeds,
+                    ) {
+                        Ok(FetchResult::Updated { body, etag }) => {
+                            match parse_owasp_masvs_yaml(&body) {
+                                Ok(parsed) => {
+                                    meta.masvs.etag = etag.or(meta.masvs.etag);
+                                    meta.masvs.synced_at = Some(now);
+                                    reg.taxonomy.merge_overlay(parsed);
+                                    reg.taxonomy_source =
+                                        format!("online:{}", self.endpoints.masvs_url);
+                                    report.masvs_synced_online = true;
+                                    tax_dirty = true;
+                                }
+                                Err(e) => report
+                                    .warnings
+                                    .push(format!("OWASP MASVS parse failed: {e}")),
                             }
-                            Err(e) => report
-                                .warnings
-                                .push(format!("OWASP MASVS parse failed: {e}")),
                         }
+                        Ok(FetchResult::NotModified) => {
+                            meta.masvs.synced_at = Some(now);
+                            report.masvs_synced_online = true;
+                        }
+                        Err(w) => report.warnings.push(format!("OWASP MASVS sync: {w}")),
                     }
-                    Ok(FetchResult::NotModified) => {
-                        meta.masvs.synced_at = Some(now);
-                        report.masvs_synced_online = true;
-                    }
-                    Err(w) => report.warnings.push(format!("OWASP MASVS sync: {w}")),
                 }
-            }
 
-            if force_online || is_stale(meta.cwe.synced_at, self.ttl_hours, now) {
-                let ids = referenced_cwe_numeric_ids(&reg.rules);
-                if !ids.is_empty() {
-                    let mut synced_any = false;
-                    for chunk in ids.chunks(25) {
-                        let base = self.endpoints.cwe_api_base_url.trim_end_matches('/');
-                        let url = format!("{base}/{}", chunk.join(","));
-                        match fetch_with_etag(&agent, &url, None) {
-                            Ok(FetchResult::Updated { body, .. }) => {
-                                match parse_cwe_api_json(&body) {
-                                    Ok(parsed) => {
-                                        reg.taxonomy.merge_overlay(parsed);
-                                        synced_any = true;
-                                        tax_dirty = true;
-                                    }
-                                    Err(e) => {
-                                        report.warnings.push(format!("MITRE CWE parse failed: {e}"))
+                if is_stale(meta.cwe.synced_at, self.ttl_hours, now) || force_online {
+                    let ids = referenced_cwe_numeric_ids(&reg.rules);
+                    if !ids.is_empty() {
+                        let mut synced_any = false;
+                        for chunk in ids.chunks(25) {
+                            let base = self.endpoints.cwe_api_base_url.trim_end_matches('/');
+                            let url = format!("{base}/{}", chunk.join(","));
+                            match fetch_with_etag(&agent, &url, None, self.allow_unverified_feeds) {
+                                Ok(FetchResult::Updated { body, .. }) => {
+                                    match parse_cwe_api_json(&body) {
+                                        Ok(parsed) => {
+                                            reg.taxonomy.merge_overlay(parsed);
+                                            synced_any = true;
+                                            tax_dirty = true;
+                                        }
+                                        Err(e) => report
+                                            .warnings
+                                            .push(format!("MITRE CWE parse failed: {e}")),
                                     }
                                 }
+                                Ok(FetchResult::NotModified) => synced_any = true,
+                                Err(w) => report.warnings.push(format!("MITRE CWE sync: {w}")),
                             }
-                            Ok(FetchResult::NotModified) => synced_any = true,
-                            Err(w) => report.warnings.push(format!("MITRE CWE sync: {w}")),
                         }
-                    }
-                    if synced_any {
-                        meta.cwe.synced_at = Some(now);
-                        report.cwe_synced_online = true;
-                        if reg.taxonomy_source == "embedded"
-                            || reg.taxonomy_source.starts_with("disk:")
-                        {
-                            reg.taxonomy_source =
-                                format!("online:{}", self.endpoints.cwe_api_base_url);
+                        if synced_any {
+                            meta.cwe.synced_at = Some(now);
+                            report.cwe_synced_online = true;
+                            if reg.taxonomy_source == "embedded"
+                                || reg.taxonomy_source.starts_with("disk:")
+                            {
+                                reg.taxonomy_source =
+                                    format!("online:{}", self.endpoints.cwe_api_base_url);
+                            }
                         }
                     }
                 }
-            }
 
-            if tax_dirty {
-                if let Ok(tax_json) = serde_json::to_string_pretty(&reg.taxonomy) {
-                    let sum = sha256_hex(&tax_json);
-                    let _ = atomic_write_str(&tax_cache, &tax_json);
-                    meta.masvs.sha256 = Some(sum.clone());
-                    meta.cwe.sha256 = Some(sum);
+                if tax_dirty {
+                    if let Ok(tax_json) = serde_json::to_string_pretty(&reg.taxonomy) {
+                        let sum = sha256_hex(&tax_json);
+                        let _ = atomic_write_str(&tax_cache, &tax_json);
+                        meta.masvs.sha256 = Some(sum.clone());
+                        meta.cwe.sha256 = Some(sum);
+                    }
                 }
-            }
-            if let Ok(meta_json) = serde_json::to_string_pretty(&meta) {
-                let _ = atomic_write_str(&meta_path, &meta_json);
+                if let Ok(meta_json) = serde_json::to_string_pretty(&meta) {
+                    let _ = atomic_write_str(&meta_path, &meta_json);
+                }
             }
         }
 
@@ -898,13 +916,13 @@ impl RuleFeedManager {
             return (false, false, false);
         }
         let agent = build_http_agent(6);
-        let rules_ok = fetch_with_etag(&agent, &self.endpoints.rules_url, None).is_ok();
-        let masvs_ok = fetch_with_etag(&agent, &self.endpoints.masvs_url, None).is_ok();
+        let rules_ok = fetch_with_etag(&agent, &self.endpoints.rules_url, None, false).is_ok();
+        let masvs_ok = fetch_with_etag(&agent, &self.endpoints.masvs_url, None, false).is_ok();
         let cwe_url = format!(
             "{}/295",
             self.endpoints.cwe_api_base_url.trim_end_matches('/')
         );
-        let cwe_ok = fetch_with_etag(&agent, &cwe_url, None).is_ok();
+        let cwe_ok = fetch_with_etag(&agent, &cwe_url, None, false).is_ok();
         (rules_ok, masvs_ok, cwe_ok)
     }
 }
@@ -918,7 +936,15 @@ fn fetch_with_etag(
     agent: &ureq::Agent,
     url: &str,
     etag: Option<&str>,
+    allow_unverified_loopback: bool,
 ) -> std::result::Result<FetchResult, String> {
+    let lower = url.trim_start().to_ascii_lowercase();
+    let is_https = lower.starts_with("https://");
+    let is_allowed_loopback = allow_unverified_loopback
+        && (lower.starts_with("http://127.0.0.1:") || lower.starts_with("http://localhost:"));
+    if !is_https && !is_allowed_loopback {
+        return Err(format!("refusing non-HTTPS feed URL: {url}"));
+    }
     let mut req = agent.get(url);
     if let Some(tag) = etag {
         req = req.header("If-None-Match", tag);

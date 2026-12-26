@@ -208,12 +208,24 @@ function Get-Packages([string]$Serial, [bool]$All = [bool]$IncludeSystemApps) {
     return @($r.Lines | ForEach-Object { if ($_ -match '^package:(\S+)') { $Matches[1] } } | Sort-Object -Unique)
 }
 
+function Test-ValidPackageName([string]$Pkg) {
+    if (-not $Pkg -or $Pkg -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$') {
+        throw "Invalid Android package name: '$Pkg'"
+    }
+}
+
+function ConvertTo-ShSingleQuoted([string]$Value) {
+    return "'" + $Value.Replace("'", "'\''") + "'"
+}
+
 function Get-ApkPaths([string]$Serial, [string]$Pkg) {
+    Test-ValidPackageName $Pkg
     $r = Invoke-Adb $Serial @('shell', "pm path $Pkg") -AllowFail
     return @($r.Lines | ForEach-Object { if ($_ -match '^package:(.+\.apk)\s*$') { $Matches[1].Trim() } })
 }
 
 function Get-PackageInfo([string]$Serial, [string]$Pkg) {
+    Test-ValidPackageName $Pkg
     $dump = (Invoke-Adb $Serial @('shell', "dumpsys package $Pkg")).Text
     $get = { param($rx) if ($dump -match $rx) { $Matches[1] } else { $null } }
     [pscustomobject]@{
@@ -292,10 +304,14 @@ function Repair-NativeLibraries([string]$Serial, [string]$Pkg, [string[]]$Apks, 
     if ($found.Count -eq 0) { Write-Log 'No matching native libraries found.' 'WARN'; return }
     $stage = "$RemoteDir/frida-manager-libs"
     $null = Invoke-Adb $Serial @('shell', "rm -rf $stage; mkdir -p $stage")
-    foreach ($f in $found.Values) { $null = Invoke-Adb $Serial @('push', $f, "$stage/") }
-    $dir = $info.NativeDir
-    $null = Invoke-Root $Serial "mkdir -p '$dir' && cp $stage/*.so '$dir/' && chmod 755 '$dir'/*.so && (restorecon -R '$dir' 2>/dev/null; true)"
-    Write-Log "Copied $($found.Count) libraries. Restart the app to reload them." 'OK'
+    try {
+        foreach ($f in $found.Values) { $null = Invoke-Adb $Serial @('push', $f, "$stage/") }
+        $dirQ = ConvertTo-ShSingleQuoted $info.NativeDir
+        $null = Invoke-Root $Serial "mkdir -p $dirQ && cp $stage/*.so $dirQ/ && chmod 755 $dirQ/*.so && (restorecon -R $dirQ 2>/dev/null; true)"
+        Write-Log "Copied $($found.Count) libraries. Restart the app to reload them." 'OK'
+    } finally {
+        $null = Invoke-Adb $Serial @('shell', "rm -rf $stage") -AllowFail
+    }
 }
 
 # ----------------------------------------------------------------------------- frida
@@ -309,6 +325,17 @@ function Get-FridaArch([string]$Abi) {
     }
 }
 
+$script:PinnedFridaServerSha256 = @{
+    '17.27.4-arm'    = 'c32ed403b81bd32fd63c73b2f8013b38c5079e63301963d0fabea325626bdfde'
+    '17.27.4-arm64'  = 'a2007a0f3a8bcbbc3ee165b5d7904970a59b2a769310d751d68cfa405145432f'
+    '17.27.4-x86'    = '187ebb84197303e96a8beee2a6220fbbee39faf00a7a20689eacccfafaff5a8d'
+    '17.27.4-x86_64' = 'e30e8d8dcefa6d8b78b5b6a613b42c102d5dfa0e0e47ac7ce27590dc8f05a4db'
+}
+
+function Get-FileSha256Lower([string]$Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
 function Get-FridaServerBinary([string]$Version, [string]$Arch) {
     if ($FridaServerPath) {
         if (-not (Test-Path -LiteralPath $FridaServerPath)) { throw "Frida server not found: $FridaServerPath" }
@@ -317,7 +344,21 @@ function Get-FridaServerBinary([string]$Version, [string]$Arch) {
     New-Item -ItemType Directory -Force -Path $script:CacheDir | Out-Null
     $name = "frida-server-$Version-android-$Arch"
     $bin = Join-Path $script:CacheDir $name
-    if (Test-Path -LiteralPath $bin) { return $bin }
+    $sidecar = "$bin.sha256"
+    if ((Test-Path -LiteralPath $bin) -and (Test-Path -LiteralPath $sidecar)) {
+        $expectedBin = (Get-Content -LiteralPath $sidecar -Raw).Trim().ToLowerInvariant()
+        $actualBin = Get-FileSha256Lower $bin
+        if ($expectedBin -and $actualBin -eq $expectedBin) { return $bin }
+        Write-Log "Cached frida-server failed SHA-256 check; re-downloading." 'WARN'
+        Remove-Item -LiteralPath $bin -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $sidecar -Force -ErrorAction SilentlyContinue
+    }
+
+    $pinKey = "$Version-$Arch"
+    if (-not $script:PinnedFridaServerSha256.ContainsKey($pinKey)) {
+        throw "Refusing to download unpinned frida-server version '$Version' ($Arch). Pass -FridaServerPath or pin its official SHA-256."
+    }
+    $expectedXz = $script:PinnedFridaServerSha256[$pinKey]
 
     $xz = "$bin.xz"
     $url = "https://github.com/frida/frida/releases/download/$Version/$name.xz"
@@ -325,17 +366,25 @@ function Get-FridaServerBinary([string]$Version, [string]$Arch) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri $url -OutFile $xz -UseBasicParsing
 
+    $actualXz = Get-FileSha256Lower $xz
+    if ($actualXz -ne $expectedXz) {
+        Remove-Item -LiteralPath $xz -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for $name.xz (expected $expectedXz, got $actualXz)."
+    }
+
     $py = @('python', 'py', 'python3') | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
     if (-not $py) { throw "Need Python to unpack the .xz. Install Python or unpack '$xz' manually and pass -FridaServerPath." }
     $code = 'import lzma,shutil,sys; shutil.copyfileobj(lzma.open(sys.argv[1]), open(sys.argv[2], ''wb''))'
     $r = Invoke-Native $py @('-c', $code, $xz, $bin)
     if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $bin)) { throw "Unpacking failed: $($r.Text)" }
+    Set-Content -LiteralPath $sidecar -Value (Get-FileSha256Lower $bin) -NoNewline
     Remove-Item -LiteralPath $xz -Force
     return $bin
 }
 
 function Get-RemotePid([string]$Serial, [string]$ProcName) {
-    $r = Invoke-Root $Serial "pidof $ProcName" -AllowFail
+    $q = ConvertTo-ShSingleQuoted $ProcName
+    $r = Invoke-Root $Serial "pidof $q" -AllowFail
     $m = [regex]::Match($r.Text, '\d+')
     if ($m.Success) { return [int]$m.Value }
     return $null
@@ -386,6 +435,7 @@ function Start-FridaServer([string]$Serial, [string]$Abi) {
 }
 
 function Start-App([string]$Serial, [string]$Pkg) {
+    Test-ValidPackageName $Pkg
     $procId = Get-AppPid $Serial $Pkg
     if ($procId) { return $procId }
     $null = Invoke-Adb $Serial @('shell', "monkey -p $Pkg -c android.intent.category.LAUNCHER 1") -AllowFail
@@ -393,6 +443,7 @@ function Start-App([string]$Serial, [string]$Pkg) {
     return $procId
 }
 function Get-AppPid([string]$Serial, [string]$Pkg) {
+    Test-ValidPackageName $Pkg
     $r = Invoke-Adb $Serial @('shell', "pidof $Pkg") -AllowFail
     $m = [regex]::Match($r.Text, '\d+')
     if ($m.Success) { return [int]$m.Value }
@@ -494,6 +545,7 @@ try {
         $Package = Choose-Package $serial
     }
 
+    if ($Package) { Test-ValidPackageName $Package }
     # --- inspect
     $paths = @(Get-ApkPaths $serial $Package)
     if ($paths.Count -eq 0) { throw "$Package is not installed on $serial." }

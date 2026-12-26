@@ -605,8 +605,9 @@ groups:
     });
 
     let cache_dir = TempDir::new().unwrap();
-    let mgr =
-        RuleFeedManager::new(cache_dir.path().to_path_buf(), false).with_endpoints(FeedEndpoints {
+    let mgr = RuleFeedManager::new(cache_dir.path().to_path_buf(), false)
+        .with_allow_unverified_feeds(true)
+        .with_endpoints(FeedEndpoints {
             rules_url: format!("{base_url}/rules.yaml"),
             signatures_url: format!("{base_url}/sigs.yaml"),
             masvs_url: format!("{base_url}/masvs.yaml"),

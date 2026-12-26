@@ -16,8 +16,22 @@ pub struct ManifestEntry {
     pub sha256: String,
 }
 
+fn default_manifest_schema_version() -> String {
+    "1.0".to_string()
+}
+
+fn default_manifest_algorithm() -> String {
+    "sha256".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvidenceManifest {
+    #[serde(default = "default_manifest_schema_version")]
+    pub schema_version: String,
+    #[serde(default)]
+    pub generated_at: Option<String>,
+    #[serde(default = "default_manifest_algorithm")]
+    pub algorithm: String,
     pub session_id: String,
     pub files: Vec<ManifestEntry>,
 }
@@ -130,7 +144,7 @@ pub fn build_sarif_210(findings: &[Finding]) -> serde_json::Value {
                 "level": level,
                 "message": { "text": format!("{} — {}", f.title, f.proof) },
                 "partialFingerprints": {
-                    "dedupeKey/v1": f.dedupe_key
+                    "dedupeKey/v1": hex::encode(Sha256::digest(f.dedupe_key.as_bytes()))
                 },
                 "locations": [{
                     "physicalLocation": {
@@ -329,7 +343,7 @@ fn collect_manifest_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Res
     Ok(())
 }
 
-fn is_safe_manifest_rel_path(rel: &str) -> bool {
+pub fn is_safe_manifest_rel_path(rel: &str) -> bool {
     if rel.is_empty() || rel.contains('\\') || rel.starts_with('/') {
         return false;
     }
@@ -362,6 +376,9 @@ pub fn generate_manifest(session_dir: &Path, session_id: &str) -> Result<Evidenc
     }
 
     let manifest = EvidenceManifest {
+        schema_version: default_manifest_schema_version(),
+        generated_at: Some(chrono::Utc::now().to_rfc3339()),
+        algorithm: default_manifest_algorithm(),
         session_id: session_id.to_string(),
         files: entries,
     };

@@ -173,6 +173,35 @@ impl Verifier {
                     }
                 }
             }
+            ("AUTH", "BIOMETRIC_PROMPT") => {
+                let crypto_bound = ev
+                    .fields
+                    .get("cryptoBound")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let is_keystore = ev
+                    .fields
+                    .get("keystoreProvider")
+                    .or_else(|| ev.fields.get("provider"))
+                    .and_then(|v| v.as_str())
+                    .map(|p| p.eq_ignore_ascii_case("AndroidKeyStore"))
+                    .unwrap_or(false);
+                let hw_backed = ev
+                    .fields
+                    .get("isInsideSecureHardware")
+                    .or_else(|| ev.fields.get("hardwareBacked"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if crypto_bound && is_keystore && hw_backed {
+                    self.record_control(
+                        "CTL-AUTH-BIOMETRIC",
+                        "CryptoObject-Bound Biometric Authentication",
+                        "AUTH",
+                        &["MASVS-AUTH-2"],
+                        "BiometricPrompt bound authentication to a hardware-backed AndroidKeyStore CryptoObject.",
+                    );
+                }
+            }
             ("DISCOVERY", "ENVIRONMENT_PROBE") => {
                 self.capture_environment_profile(ev);
             }
@@ -196,7 +225,7 @@ impl Verifier {
                 .fields
                 .get("exercised")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
             self.upsert_dep(eco, name, ver, src, exercised);
         }
 
@@ -589,5 +618,73 @@ mod tests {
         assert_eq!(fs.len(), 1);
         assert_eq!(fs[0].rule_id, "ADA-NET-002");
         assert_eq!(fs[0].status, "CONFIRMED");
+    }
+
+    #[test]
+    fn handles_new_observe_js_events_and_null_exercised_deps() {
+        let mut v = Verifier::new("com.demo.app".into(), false);
+        v.process_event(&mk_event(
+            "CRYPTO",
+            "IV_REUSE_PROVEN",
+            EventOrigin::App,
+            BTreeMap::from([
+                (
+                    "transformation".into(),
+                    serde_json::json!("AES/GCM/NoPadding"),
+                ),
+                ("keyFingerprint".into(), serde_json::json!("k1")),
+                ("ivFingerprint".into(), serde_json::json!("iv1")),
+            ]),
+        ));
+        v.process_event(&mk_event(
+            "CRYPTO",
+            "CONSTANT_BYTE_KEY_PROVEN",
+            EventOrigin::App,
+            BTreeMap::from([
+                ("algorithm".into(), serde_json::json!("AES")),
+                ("keyFingerprint".into(), serde_json::json!("k2")),
+            ]),
+        ));
+        v.process_event(&mk_event(
+            "PROCESS",
+            "WRITABLE_BINARY_EXEC_PROVEN",
+            EventOrigin::App,
+            BTreeMap::from([("command".into(), serde_json::json!("/data/local/tmp/evil"))]),
+        ));
+        v.process_event(&mk_event(
+            "AUTH",
+            "BIOMETRIC_PROMPT",
+            EventOrigin::App,
+            BTreeMap::from([
+                ("cryptoBound".into(), serde_json::json!(true)),
+                (
+                    "keystoreProvider".into(),
+                    serde_json::json!("AndroidKeyStore"),
+                ),
+                ("isInsideSecureHardware".into(), serde_json::json!(true)),
+            ]),
+        ));
+        v.process_event(&mk_event(
+            "DISCOVERY",
+            "DEPENDENCY",
+            EventOrigin::Unknown,
+            BTreeMap::from([
+                ("ecosystem".into(), serde_json::json!("Maven")),
+                ("name".into(), serde_json::json!("com.example:lib")),
+                ("version".into(), serde_json::json!("1.2.3")),
+                ("source".into(), serde_json::json!("META-INF/lib.version")),
+                ("exercised".into(), serde_json::Value::Null),
+            ]),
+        ));
+
+        let findings = v.findings();
+        let rule_ids: Vec<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
+        assert!(rule_ids.contains(&"ADA-CRYPTO-002"));
+        assert!(rule_ids.contains(&"ADA-CRYPTO-003"));
+        assert!(rule_ids.contains(&"ADA-RES-001"));
+        assert_eq!(v.positive_controls().len(), 1);
+        assert_eq!(v.positive_controls()[0].rule_id, "CTL-AUTH-BIOMETRIC");
+        assert_eq!(v.dependencies().len(), 1);
+        assert!(!v.dependencies()[0].exercised);
     }
 }

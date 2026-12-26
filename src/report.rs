@@ -262,8 +262,10 @@ fn render_evidence_pages(
     }
 
     for (cat, groups) in by_cat {
+        let ev_script = "var q=document.getElementById('evq');if(q){q.addEventListener('input',function(){var v=q.value.toLowerCase();document.querySelectorAll('#evt tbody tr').forEach(function(r){r.style.display=!v||r.textContent.toLowerCase().indexOf(v)!==-1?'':'none';});});}";
+        let ev_csp_hash = script_csp_sha256(ev_script);
         let mut h = String::with_capacity(16 * 1024);
-        h.push_str(HTML_HEAD);
+        h.push_str(&html_head_with_script_hash(&ev_csp_hash));
         let _ = write!(
             h,
             "<title>Evidence: {} — {}</title></head><body><div class=\"ev-wrap\">",
@@ -276,7 +278,7 @@ fn render_evidence_pages(
             esc(&cat.to_ascii_uppercase()),
             groups.len()
         );
-        h.push_str("<input id=\"evq\" type=\"search\" placeholder=\"Filter evidence...\" oninput=\"filterEv()\" style=\"width:100%;max-width:420px;padding:7px;margin:10px 0;border:1px solid var(--border);border-radius:6px\">");
+        h.push_str("<input id=\"evq\" type=\"search\" placeholder=\"Filter evidence...\" style=\"width:100%;max-width:420px;padding:7px;margin:10px 0;border:1px solid var(--border);border-radius:6px\">");
         h.push_str("<table id=\"evt\"><thead><tr><th>Seq</th><th>Time</th><th>API Event</th><th>Origin</th><th>Hits</th><th>Redacted Arguments &amp; Stack</th></tr></thead><tbody>");
         for g in groups.values().take(400) {
             let stk = if g.stack.is_empty() {
@@ -300,7 +302,10 @@ fn render_evidence_pages(
                 esc(&g.payload),
             );
         }
-        h.push_str("</tbody></table><script>function filterEv(){var q=document.getElementById('evq').value.toLowerCase();document.querySelectorAll('#evt tbody tr').forEach(function(r){r.style.display=!q||r.textContent.toLowerCase().indexOf(q)!==-1?'':'none';});}</script></div></body></html>");
+        let _ = write!(
+            h,
+            "</tbody></table><script>{ev_script}</script></div></body></html>"
+        );
         atomic_write_str(&evidence_dir.join(format!("{cat}.html")), &h)?;
     }
     Ok(())
@@ -308,7 +313,7 @@ fn render_evidence_pages(
 
 pub fn render_main_html(model: &ReportModel) -> String {
     let mut html = String::with_capacity(64 * 1024);
-    html.push_str(HTML_HEAD);
+    html.push_str(&render_main_head());
     let _ = write!(
         html,
         "<title>Dynamic Security Report — {} ({})</title></head><body>",
@@ -352,7 +357,7 @@ pub fn render_main_html(model: &ReportModel) -> String {
   </nav>
   <div style="margin-top:auto;padding-top:12px">
     <button type="button" id="theme-btn" class="btn">Toggle Theme</button>
-    <button type="button" onclick="window.print()" class="btn" style="margin-top:6px">Print / PDF</button>
+    <button type="button" id="print-btn" class="btn" style="margin-top:6px">Print / PDF</button>
   </div>
 </aside>
 <main class="main">"##,
@@ -533,9 +538,9 @@ pub fn render_main_html(model: &ReportModel) -> String {
         html,
         r##"<section id="findings" class="panel"><h2>4. Findings Register ({})</h2>
 <div class="toolbar">
-  <select id="f-sev" onchange="filterFindings()" aria-label="Filter by severity"><option value="">All severities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option><option>INFO</option></select>
-  <select id="f-own" onchange="filterFindings()" aria-label="Filter by owner"><option value="">All owners</option><option>FIRST_PARTY</option><option>THIRD_PARTY_SDK</option><option>PLATFORM</option></select>
-  <input id="f-q" type="search" placeholder="Search findings, rules, evidence..." oninput="filterFindings()" aria-label="Search findings">
+  <select id="f-sev" aria-label="Filter by severity"><option value="">All severities</option><option>CRITICAL</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option><option>INFO</option></select>
+  <select id="f-own" aria-label="Filter by owner"><option value="">All owners</option><option>FIRST_PARTY</option><option>THIRD_PARTY_SDK</option><option>PLATFORM</option></select>
+  <input id="f-q" type="search" placeholder="Search findings, rules, evidence..." aria-label="Search findings">
 </div>"##,
         model.findings.len()
     );
@@ -671,7 +676,7 @@ pub fn render_main_html(model: &ReportModel) -> String {
   <div><strong>Package / Version:</strong> <code>{pkg}</code> v{v} (code {vc})</div>
   <div><strong>SDK Range:</strong> min {min} / target {tgt} (UID {uid})</div>
   <div><strong>Flags:</strong> debuggable=<code>{dbg}</code> | allowBackup=<code>{bak}</code> | cleartext=<code>{clr}</code></div>
-  <div><strong>Cert SHA-256:</strong> <span class="trunc"><code title="{sha}">{sha}</code> <button type="button" class="copy-btn" onclick="cp('{sha}')">Copy</button></span></div>
+  <div><strong>Cert SHA-256:</strong> <span class="trunc"><code title="{sha}">{sha}</code> <button type="button" class="copy-btn" data-copy="{sha}">Copy</button></span></div>
   <div><strong>APK Path:</strong> <span class="trunc"><code>{src}</code></span></div>
   <div><strong>Signer Subject:</strong> <code>{subj}</code></div>
 </div>"##,
@@ -977,7 +982,7 @@ pub fn render_main_html(model: &ReportModel) -> String {
         html.push_str("</tbody></table>");
     }
     html.push_str("</section></main></div>");
-    html.push_str(HTML_FOOT);
+    html.push_str(&render_main_foot());
     html
 }
 
@@ -1021,7 +1026,43 @@ fn esc(s: &str) -> String {
     out
 }
 
-const HTML_HEAD: &str = r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn script_csp_sha256(script_body: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(script_body.as_bytes());
+    format!("'sha256-{}'", base64_encode(&digest))
+}
+
+fn html_head_with_script_hash(script_hash: &str) -> String {
+    format!(
+        r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src {script_hash}; img-src data:">{HTML_STYLE}"##
+    )
+}
+
+const HTML_STYLE: &str = r##"
 <style>
 :root{--bg:#f8fafc;--panel:#ffffff;--alt:#f1f5f9;--border:#cbd5e1;--text:#0f172a;--muted:#475569;--accent:#0f766e;--crit:#b91c1c;--high:#c2410c;--med:#a16207;--low:#1d4ed8;--ok:#15803d}
 :root[data-theme=dark]{--bg:#0b1120;--panel:#111827;--alt:#1e293b;--border:#334155;--text:#f1f5f9;--muted:#94a3b8;--accent:#2dd4bf}
@@ -1055,13 +1096,25 @@ code,pre.code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;backgro
 @media print{.sidebar,.toolbar,.btn,.copy-btn{display:none!important}.main{max-width:100%;padding:0}.panel{break-inside:avoid-page;border:none;padding:8px 0}}
 </style>"##;
 
-const HTML_FOOT: &str = r##"<script>
-function cp(t){if(navigator.clipboard)navigator.clipboard.writeText(t);}
-function filterFindings(){var s=document.getElementById('f-sev').value,o=document.getElementById('f-own').value,q=document.getElementById('f-q').value.toLowerCase();document.querySelectorAll('.finding-card').forEach(function(c){var okS=!s||c.getAttribute('data-sev')===s;var okO=!o||c.getAttribute('data-own')===o;var okQ=!q||c.textContent.toLowerCase().indexOf(q)!==-1;c.style.display=(okS&&okO&&okQ)?'':'none';});try{location.hash=encodeURIComponent(s+'|'+o+'|'+q);}catch(_){}}
+const MAIN_SCRIPT: &str = r##"function cp(t){if(navigator.clipboard)navigator.clipboard.writeText(t);}
+function filterFindings(){var sEl=document.getElementById('f-sev'),oEl=document.getElementById('f-own'),qEl=document.getElementById('f-q');var s=sEl?sEl.value:'',o=oEl?oEl.value:'',q=qEl?qEl.value.toLowerCase():'';document.querySelectorAll('.finding-card').forEach(function(c){var okS=!s||c.getAttribute('data-sev')===s;var okO=!o||c.getAttribute('data-own')===o;var okQ=!q||c.textContent.toLowerCase().indexOf(q)!==-1;c.style.display=(okS&&okO&&okQ)?'':'none';});try{location.hash=encodeURIComponent(s+'|'+o+'|'+q);}catch(_){}}
 window.addEventListener('beforeprint',function(){document.querySelectorAll('details').forEach(function(d){d.open=true;});});
-(function(){var b=document.getElementById('theme-btn');try{var t=localStorage.getItem('ada_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(_){}
-if(b)b.addEventListener('click',function(){var d=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',d);try{localStorage.setItem('ada_theme',d)}catch(_){}});})();
-</script></body></html>"##;
+(function(){var sEl=document.getElementById('f-sev'),oEl=document.getElementById('f-own'),qEl=document.getElementById('f-q'),pEl=document.getElementById('print-btn');
+if(sEl)sEl.addEventListener('change',filterFindings);
+if(oEl)oEl.addEventListener('change',filterFindings);
+if(qEl)qEl.addEventListener('input',filterFindings);
+if(pEl)pEl.addEventListener('click',function(){window.print();});
+document.querySelectorAll('.copy-btn[data-copy]').forEach(function(btn){btn.addEventListener('click',function(){cp(btn.getAttribute('data-copy')||'');});});
+var b=document.getElementById('theme-btn');try{var t=localStorage.getItem('ada_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(_){}
+if(b)b.addEventListener('click',function(){var d=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',d);try{localStorage.setItem('ada_theme',d)}catch(_){}});})();"##;
+
+fn render_main_head() -> String {
+    html_head_with_script_hash(&script_csp_sha256(MAIN_SCRIPT))
+}
+
+fn render_main_foot() -> String {
+    format!("<script>{MAIN_SCRIPT}</script></body></html>")
+}
 
 #[cfg(test)]
 mod tests {

@@ -146,14 +146,62 @@ impl AdbClient {
     }
 
     pub fn pidof(&self, serial: &str, package: &str) -> Result<Option<u32>> {
+        Ok(self.list_package_pids(serial, package)?.into_iter().next())
+    }
+
+    /// Returns main and child process PIDs (e.g. `pkg`, `pkg:remote`, `pkg:webview`).
+    pub fn list_package_pids(&self, serial: &str, package: &str) -> Result<Vec<u32>> {
         validate_package(package)?;
         let out = self
-            .run(Some(serial), &["shell", "pidof", package])
+            .run(Some(serial), &["shell", "ps", "-A", "-o", "PID,NAME"])
             .unwrap_or_default();
-        Ok(out
-            .split_whitespace()
-            .next()
-            .and_then(|s| s.parse::<u32>().ok()))
+        let mut pids = Vec::new();
+        let prefix = format!("{package}:");
+        for line in out.lines() {
+            let mut parts = line.split_whitespace();
+            let Some(pid_str) = parts.next() else {
+                continue;
+            };
+            let Some(name) = parts.next() else {
+                continue;
+            };
+            if name == package || name.starts_with(&prefix) {
+                if let Ok(pid) = pid_str.parse::<u32>() {
+                    if !pids.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+        if pids.is_empty() {
+            let raw = self
+                .run(Some(serial), &["shell", "pidof", package])
+                .unwrap_or_default();
+            for tok in raw.split_whitespace() {
+                if let Ok(pid) = tok.parse::<u32>() {
+                    if !pids.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+        Ok(pids)
+    }
+
+    pub fn capture_crash_logcat(&self, serial: &str, package: &str) -> Vec<String> {
+        let out = self
+            .run(Some(serial), &["logcat", "-d", "-b", "crash", "-t", "80"])
+            .unwrap_or_default();
+        let needle = package;
+        let lines: Vec<String> = out
+            .lines()
+            .filter(|l| {
+                l.contains(needle) || l.contains("FATAL EXCEPTION") || l.contains("Fatal signal")
+            })
+            .take(30)
+            .map(str::to_string)
+            .collect();
+        lines
     }
 
     pub fn detect_process_frida_arch(
